@@ -1,4 +1,4 @@
-import { put, h, formModal, confirmBox, showSecret, toast, loading, fail, modal } from '../ui.js';
+import { put, h, seg, formModal, confirmBox, showSecret, toast, loading, fail, modal } from '../ui.js';
 import { api, setToken } from '../api.js';
 import { importScreen } from './import.js';
 
@@ -8,9 +8,19 @@ export function changePassword(forced, done) {
     await api('/auth/change-password', { method: 'POST', body: { old_password: v.o, new_password: v.n } }); toast('Password changed'); done && done();
   });
 }
+// Theme: 'system' (default) follows the device; 'light' / 'dark' force one. Saved on this device.
+export function applyTheme() {
+  const t = localStorage.getItem('theme') || 'system', r = document.documentElement;
+  if (t === 'light' || t === 'dark') r.dataset.theme = t; else delete r.dataset.theme;
+}
+export function themeSeg() {
+  const box = h('div'), draw = () => { const cur = localStorage.getItem('theme') || 'system'; box.replaceChildren(seg([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], cur, (k) => { localStorage.setItem('theme', k); applyTheme(); draw(); })); };
+  draw(); return box;
+}
 export function accountCard(ctx) {
   return h('div', { class: 'card' }, h('b', {}, ctx.user.name), h('div', { class: 'mu' }, `Role: ${ctx.user.role}`),
-    h('div', { class: 'wrap' }, h('button', { class: 'btn sm ghost', onclick: () => changePassword(false) }, 'Change password'), h('button', { class: 'btn sm danger', onclick: ctx.logout }, 'Log out')));
+    h('div', { class: 'wrap' }, h('button', { class: 'btn sm ghost', onclick: () => changePassword(false) }, 'Change password'), h('button', { class: 'btn sm danger', onclick: ctx.logout }, 'Log out')),
+    h('h3', {}, 'Appearance'), themeSeg(), h('small', {}, 'System follows your phone. Light or Dark is remembered on this device.'));
 }
 export async function account(root, ctx) { put(root, h('h2', {}, 'Account'), accountCard(ctx)); }
 

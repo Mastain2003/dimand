@@ -54,7 +54,7 @@ export function showSecret(name, mobile, pw) {
   modal('Temporary password', h('div', {}, h('p', {}, `Give this to ${name} (login: ${mobile}). It is shown only once and must be changed at first login.`), h('div', { class: 'secret' }, pw)),
     [{ label: 'Copy', cls: 'ghost', run: () => { navigator.clipboard?.writeText(pw); toast('Copied'); } }, { label: 'Done', run: (c) => c() }]);
 }
-export const seg = (items, cur, on) => h('div', { class: 'seg' }, items.map(([k, l]) => h('button', { class: k === cur ? 'on' : '', onclick: () => on(k) }, l)));
+export const seg = (items, cur, on) => h('div', { class: 'seg' }, items.map(([k, l]) => h('button', { class: (k === 'AM' ? 's-am ' : k === 'PM' ? 's-pm ' : '') + (k === cur ? 'on' : ''), onclick: () => on(k) }, l)));   // AM / PM buttons are amber / indigo
 export const loading = (root) => root.replaceChildren(h('p', { class: 'mu' }, 'Loading…'));
 export const fail = (root, e) => root.replaceChildren(h('div', { class: 'card' }, h('b', {}, 'Could not load'), h('p', { class: 'err' }, e.message)));
 // Like root.replaceChildren but accepts arrays and ignores false/null (so `cond && node` is safe).
@@ -64,3 +64,5 @@ export function pwBox(input) {
   const b = h('button', { type: 'button', class: 'pwtoggle', onclick: () => { const show = input.type === 'password'; input.type = show ? 'text' : 'password'; b.textContent = show ? 'Hide' : 'Show'; } }, 'Show');
   return h('div', { class: 'pwwrap' }, input, b);
 }
+// The fixed bar above the bottom tabs (Total + Send). Screens put their action bar here; main.js empties it when you change tab.
+export function setDock(el) { const d = document.getElementById('dock'); if (d) d.replaceChildren(...(el ? [el] : [])); }

@@ -5,6 +5,7 @@ import { mountRetail } from './retail.js';
 import { mountCompany } from './company.js';
 import { mountReports } from './reports.js';
 import { mountImport } from './import.js';
+import { mountCustomers } from './customers.js';
 
 const app = new Hono();
 app.use('/api/*', cors());
@@ -128,7 +129,7 @@ app.put('/api/settings/assistant-perms', ADMIN, async (c) => {
 });
 
 // ---------- masters ----------
-crud('routes', 'routes', ['name']);
+crud('routes', 'routes', ['name', 'open_route']);
 crud('cities', 'cities', ['name', 'route_id'], 'SELECT c.*, r.name route_name FROM cities c JOIN routes r ON r.id=c.route_id ORDER BY c.name');
 crud('groups', 'product_groups', ['name']);
 crud('price-lists', 'price_lists', ['name', 'type', 'active']);
@@ -152,7 +153,7 @@ async function saveProduct(c, id) {
   return c.json({ id });
 }
 app.get('/api/products', STAFF, async (c) => {
-  const db = c.env.DB, ps = await all(db.prepare('SELECT * FROM products ORDER BY name')), us = await all(db.prepare('SELECT * FROM product_units'));
+  const db = c.env.DB, ps = await all(db.prepare('SELECT p.*, (SELECT updated_at FROM product_photos WHERE product_id=p.id) photo_v FROM products p ORDER BY p.name')), us = await all(db.prepare('SELECT * FROM product_units'));
   return c.json(ps.map((p) => ({ ...p, units: us.filter((u) => u.product_id === p.id) })));
 });
 app.post('/api/products', ADMIN, (c) => saveProduct(c, null));
@@ -164,6 +165,25 @@ app.get('/api/products/:id/rates', STAFF, async (c) => {
     LEFT JOIN price_list_items i ON i.price_list_id=l.id AND i.product_id=?1 AND i.effective_from=(SELECT MAX(effective_from) FROM price_list_items x WHERE x.price_list_id=l.id AND x.product_id=?1 AND x.effective_from<=?2)
     WHERE l.active=1 ORDER BY l.type,l.name`).bind(id, t)));
 });
+
+
+// ---------- product photos ----------
+// Photos are public images (no login needed, so <img> tags work). The URL carries ?v=<version> so a new photo shows at once; browsers keep each version for a week.
+app.get('/api/photos/:id', async (c) => {
+  const r = await c.env.DB.prepare('SELECT mime,data FROM product_photos WHERE product_id=?').bind(c.req.param('id')).first();
+  if (!r) return c.json({ error: 'No photo' }, 404);
+  const bin = Uint8Array.from(atob(r.data), (ch) => ch.charCodeAt(0));
+  return new Response(bin, { headers: { 'Content-Type': r.mime, 'Cache-Control': 'public, max-age=604800', 'Access-Control-Allow-Origin': '*' } });
+});
+app.put('/api/products/:id/photo', ADMIN, async (c) => {   // {data_url: "data:image/jpeg;base64,..."}  (the app resizes it to about 20 KB first)
+  const b = await c.req.json(), m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(b.data_url || '');
+  if (!m) return c.json({ error: 'Photo must be a JPG, PNG or WebP image' }, 400);
+  if (m[2].length > 260000) return c.json({ error: 'Photo is too large (about 190 KB at most)' }, 400);
+  if (!(await c.env.DB.prepare('SELECT 1 x FROM products WHERE id=?').bind(c.req.param('id')).first())) return c.json({ error: 'Product not found' }, 404);
+  await c.env.DB.prepare("INSERT INTO product_photos(product_id,mime,data,updated_at) VALUES(?,?,?,datetime('now')) ON CONFLICT(product_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,updated_at=excluded.updated_at").bind(c.req.param('id'), m[1], m[2]).run();
+  return c.json({ ok: true });
+});
+app.delete('/api/products/:id/photo', ADMIN, async (c) => { await c.env.DB.prepare('DELETE FROM product_photos WHERE product_id=?').bind(c.req.param('id')).run(); return c.json({ ok: true }); });
 
 // ---------- price list items ----------
 app.get('/api/price-lists/:id/items', STAFF, async (c) => {
@@ -216,6 +236,7 @@ mountRetail(app, { auth, all, iter });
 mountCompany(app, { auth });
 mountReports(app, { auth });
 mountImport(app, { auth, iter });
+mountCustomers(app, { auth });
 
 app.get('/api/health', (c) => c.json({ ok: true }));
 export default app;

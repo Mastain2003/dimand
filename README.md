@@ -64,3 +64,19 @@ GitHub > Actions > **Build Android APK** > Run workflow. Download `app-debug-apk
     node tools/api_test4.mjs             # Phase 4 checks
     node tools/api_test5.mjs             # Phase 5 checks (import, reports)
 Browser tests (`tools/ui_test3.py`, `ui_test4.py`, `ui_test5.py`, Python + Playwright) drive the app against that server; point `app/config.js` at `http://localhost:8787` while testing and set it back afterwards.
+
+## Part 1 additions (look and handling)
+- **Theme:** follows the device by default; Account/Settings > Appearance lets each user pick System, Light or Dark (saved on that device).
+- **Fixed bottom bars:** the Total + Send bar (retailer order, distributor "Send to company") is fixed above the bottom tabs; the list scrolls above it. In pop-up panels the action buttons stay pinned to the bottom of the panel.
+- **Order screens:** product groups work as an accordion (opening one closes the others; searching opens every matching group). AM is amber and PM is indigo everywhere (buttons, chips, card edges).
+- **Product photos:** Masters > Products > Edit / rates / photo > Add photo (a picture from the camera or gallery; it is shrunk automatically, about 20-60 KB, and stored in the database table `product_photos`, migration 0004). Photos show beside products in the order screens, the retailer's Prices tab and the admin product list; a placeholder shows when there is none.
+- **Search:** distributor demands (Waiting / To dispatch / Done) by shop name, demand number or product name; company Orders by distributor, city or order number; company Ledgers by customer or city.
+- **Dashboard labels:** "Company sales" (what the company dispatches to its customers) and "Distributor sales" (what distributors dispatch to their retailers).
+- Tests: `tools/api_test6.mjs` (photos, search) and `tools/ui_test7_part1.py` (browser checks for all of the above).
+
+## Part 2a: customers without login, open routes, import support
+- **Customer types** (table `customer_types`, rules editable in Masters > Customers > Rules for each type): Distributor (login, ledger), Institution (no login, balance and payments), DCS (no login, no balance), Direct Retailer (no login, no balance by default), FOC (free issue, not counted in sales). Super Stockist is left out for now.
+- **Customers** (table `customers`): Masters > Customers lists, searches, filters by type, adds and edits them. A customer with a city follows that city's route; a customer without a city uses an **open route** (Routes can be marked open; Republic Day and DCS Supply From Ratlam are examples).
+- **Import** (Settings > Import from Excel) now also reads: Routes (optional Open column), a **Customers** sheet, institution opening balances (Type = Institution, Who = exact name), PM cutoffs typed before noon (07:30 is read as 19:30), blank or zero opening balances (skipped), and it skips Super Stockist lists/columns. Re-importing updates by name or mobile. Order: Routes, Cities, PriceLists, Products, Distributors, Retailers, Customers, OpeningBalances. A separate file that has only a Customers sheet works too; import it before the OpeningBalances.
+- Migration `0005_customers.sql` also rebuilds the ledger, balance and payment tables so they can belong to a customer (existing rows are copied unchanged).
+- Tests: `tools/api_test7.mjs`, `tools/ui_test8_customers.py` (imports a real filled workbook converted to JSON through the screen).

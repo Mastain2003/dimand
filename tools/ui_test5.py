@@ -31,7 +31,7 @@ with sync_playwright() as p:
     pg.wait_for_selector('svg.chart');print('dashboard loaded; compare card:',pg.inner_text('.card:has-text("Compare a day")').replace('\n',' | ')[:230]);pg.screenshot(path='/tmp/w1.png',full_page=True)
     pg.select_option('label:has(span:text-is("Product")) select','1');pg.click('.seg >> text=Quantity');pg.wait_for_timeout(600);print('qty view:',pg.inner_text('.card >> nth=1').replace('\n',' | ')[:120])
     pg.click('.seg >> text=City');pg.wait_for_selector('.hb');print('by city rows:',pg.locator('.hb').count());pg.screenshot(path='/tmp/w2.png',full_page=True)
-    pg.click('.seg >> text=To retailers');pg.wait_for_timeout(600);print('retailer level (no sales):',pg.inner_text('.card:has-text("Compare")').replace('\n',' | ')[:150])
+    pg.click('.seg >> text=Distributor sales');pg.wait_for_timeout(600);print('retailer level (no sales):',pg.inner_text('.card:has-text("Compare")').replace('\n',' | ')[:150])
     pg.click('nav >> text=Settings');pg.wait_for_selector('text=Staff logins');pg.click('button:has-text("Import")');pg.wait_for_selector('text=Import from Excel')
     data={'Read me':[{'a':'x'}],'Cities':[{'City':'Ajmer','Route':'Route 1'},{'City':'Bad','Route':'Nope'}],'Distributors':[{'Name':'Meena Dairy','City':'Ajmer','Mobile':'9333000001','PriceList':'Dist','AMCutoff':'09:30','PMCutoff':'16:00'}],'Retailers':[{'ShopName':'Test Shop','Distributor':'Meena Dairy','Mobile':'9333100001'}]}
     pg.set_input_files('input[type=file]',{'name':'t.xlsx','mimeType':'application/octet-stream','buffer':json.dumps(data).encode()});pg.wait_for_selector('text=Distributors (sheet');print('detected:',pg.inner_text('.card:has-text("2. Choose")').replace('\n',' | ')[:200])

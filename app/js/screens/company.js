@@ -1,13 +1,14 @@
 import { put, h, formModal, seg, toast, loading, fail, paise } from '../ui.js';
 import { api } from '../api.js';
-import { money, istToday, dshort, statusTag, ledgerTable, balText, lineQty, lineAmt, total } from '../lib.js';
+import { money, istToday, dshort, statusTag, ledgerTable, balText, lineQty, lineAmt, total, sessTag, sessCls } from '../lib.js';
 import { linesSheet, dispatchDialog } from './shared.js';
 import { products } from './products.js';
 import { priceLists } from './prices.js';
 import { masters } from './masters.js';
 import { distributors } from './dist.js';
+import { customers } from './customers.js';
 
-const F = { status: 'new', session: '', date: istToday() };
+const F = { status: 'new', session: '', date: istToday(), oq: '' };
 const SQ = { new: 'sent', open: 'accepted,part_dispatched', done: 'dispatched,rejected,cancelled' };
 const MODES = ['Cash', 'UPI', 'Cheque', 'Bank transfer'].map((m) => ({ v: m, l: m }));
 
@@ -33,20 +34,23 @@ export async function orders(root, ctx) {
     }, 'Next');
   };
   const card = (o) => { const lines = o.approved || o.items;
-    return h('div', { class: 'card' }, h('div', { class: 'row' }, h('b', {}, `${o.distributor_name}`), statusTag(o.status === 'sent' ? 'submitted' : o.status)), h('small', {}, `#${o.id} · ${o.city_name} · ${o.session} · ${dshort(o.order_date)}${o.is_supplementary ? ' · supplementary' : ''}`),
+    return h('div', { class: 'card' + sessCls(o.session) }, h('div', { class: 'row' }, h('b', {}, `${o.distributor_name}`), statusTag(o.status === 'sent' ? 'submitted' : o.status)), h('small', {}, `#${o.id} · ${o.city_name} · `, sessTag(o.session), ` · ${dshort(o.order_date)}${o.is_supplementary ? ' · supplementary' : ''}`),
       lines.map((l) => h('div', { class: 'row' }, h('span', {}, `${l.name}: ${lineQty(o.units, l)}`), h('small', {}, o.dispatched_base[l.product_id] ? `sent ${+o.dispatched_base[l.product_id].toFixed(2)}/${l.qty_base}` : ''))), h('b', {}, money(total(lines))),
       h('div', { class: 'wrap' }, o.status === 'sent' && perms.approve_orders && h('button', { class: 'btn sm', onclick: () => accept(o) }, 'Accept'),
         ['sent', 'accepted'].includes(o.status) && perms.approve_orders && h('button', { class: 'btn sm ghost', onclick: () => edit(o) }, 'Edit'),
         ['sent', 'accepted', 'part_dispatched'].includes(o.status) && perms.dispatch && h('button', { class: 'btn sm', onclick: () => dispatchDialog({ title: `Dispatch · ${o.distributor_name} #${o.id}`, lines, got: o.dispatched_base, url: `/c/orders/${o.id}/dispatch`, done: reload }) }, 'Dispatch'),
         ['sent', 'accepted'].includes(o.status) && perms.approve_orders && h('button', { class: 'btn sm ghost', onclick: () => session(o) }, 'Change session'),
         ['sent', 'accepted'].includes(o.status) && perms.approve_orders && h('button', { class: 'btn sm ghost', onclick: () => reject(o) }, 'Reject'))); };
+  const listEl = h('div'), drawList = () => { const q = F.oq.trim().toLowerCase().replace(/^#/, ''), v = os.filter((o) => !q || `${o.distributor_name} ${o.city_name} ${o.id}`.toLowerCase().includes(q)); listEl.replaceChildren(...(v.length ? v.map(card) : [h('p', { class: 'mu' }, q ? 'No order matches your search.' : 'No orders here.')])); };
   put(root, h('div', { class: 'row' }, h('h2', {}, 'Distributor orders'), perms.approve_orders && h('button', { class: 'btn', onclick: create }, '+ New')),
     seg([['new', 'New'], ['open', 'To dispatch'], ['done', 'Done']], F.status, (k) => { F.status = k; reload(); }), seg([['', 'AM + PM'], ['AM', 'AM'], ['PM', 'PM']], F.session, (k) => { F.session = k; reload(); }),
     h('label', {}, h('span', {}, 'Date (empty = all dates)'), h('input', { type: 'date', value: F.date, onchange: (e) => { F.date = e.target.value; reload(); } })),
     sum && sum.products.length > 0 && h('div', { class: 'card', style: 'margin-top:10px' }, h('b', {}, `Total demand · ${dshort(sum.date)}${F.session ? ' ' + F.session : ''}`),
       sum.products.map((p) => h('div', { class: 'row' }, h('span', {}, p.name), h('b', {}, lineQty(sum.units, { product_id: p.product_id, base_unit: p.base_unit, qty_base: p.qty_base })))), h('h3', {}, 'By distributor'),
       sum.distributors.map((d) => h('div', { class: 'row' }, h('span', {}, `${d.name} (${d.orders})`), h('span', {}, money(d.amount_paise))))),
-    h('div', { style: 'height:8px' }), os.length ? os.map(card) : h('p', { class: 'mu' }, 'No orders here.'));
+    h('label', {}, h('span', {}, 'Search distributor, city or order number'), h('input', { type: 'search', placeholder: 'e.g. Sharma or 1234', value: F.oq, oninput: (e) => { F.oq = e.target.value; drawList(); } })),
+    h('div', { style: 'height:8px' }), listEl);
+  drawList();
 }
 
 let cur = null;
@@ -55,8 +59,10 @@ export async function ledgers(root, ctx) {
   loading(root);
   let ls; try { ls = await api('/c/ledgers'); } catch (e) { return fail(root, e); }
   const t = ls.reduce((s, l) => s + l.balance_paise, 0);
-  put(root, h('h2', {}, 'Distributor ledgers'), h('div', { class: 'card row' }, h('span', {}, 'Total receivable'), h('b', {}, money(t))),
-    ls.map((l) => h('div', { class: 'card row', onclick: () => { cur = l; ledgers(root, ctx); } }, h('div', {}, h('b', {}, l.name), h('div', { class: 'mu' }, l.city_name)), h('b', { class: l.balance_paise > 0 ? 'err' : '' }, balText(l.balance_paise)))));
+  const list = h('div'), draw = (q) => list.replaceChildren(...(ls.filter((l) => `${l.name} ${l.city_name}`.toLowerCase().includes(q)).map((l) => h('div', { class: 'card row', onclick: () => { cur = l; ledgers(root, ctx); } }, h('div', {}, h('b', {}, l.name), h('div', { class: 'mu' }, l.city_name)), h('b', { class: l.balance_paise > 0 ? 'err' : '' }, balText(l.balance_paise)))).concat(ls.some((l) => `${l.name} ${l.city_name}`.toLowerCase().includes(q)) ? [] : [h('p', { class: 'mu' }, 'No customer matches your search.')])));
+  put(root, h('h2', {}, 'Ledgers'), h('div', { class: 'card row' }, h('span', {}, 'Total receivable'), h('b', {}, money(t))),
+    h('input', { type: 'search', placeholder: 'Search customer or city', oninput: (e) => draw(e.target.value.toLowerCase()) }), h('div', { style: 'height:8px' }), list);
+  draw('');
 }
 async function ledgerDetail(root, ctx) {
   loading(root);
@@ -72,6 +78,6 @@ async function ledgerDetail(root, ctx) {
 let sub = 'dist';
 export async function catalog(root, ctx) {
   const body = h('div');
-  put(root, seg([['dist', 'Distributors'], ['prod', 'Products'], ['price', 'Price lists'], ['geo', 'Routes']], sub, (k) => { sub = k; catalog(root, ctx); }), body);
-  ({ dist: distributors, prod: products, price: priceLists, geo: masters })[sub](body, ctx);
+  put(root, seg([['dist', 'Distributors'], ['cust', 'Customers'], ['prod', 'Products'], ['price', 'Price lists'], ['geo', 'Routes']], sub, (k) => { sub = k; catalog(root, ctx); }), body);
+  ({ dist: distributors, cust: customers, prod: products, price: priceLists, geo: masters })[sub](body, ctx);
 }

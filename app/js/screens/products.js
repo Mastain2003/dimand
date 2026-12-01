@@ -1,4 +1,5 @@
 import { put, h, rs, paise, modal, toast, loading, fail } from '../ui.js';
+import { photoEl } from '../lib.js';
 import { api } from '../api.js';
 
 export async function products(root, ctx) {
@@ -9,11 +10,11 @@ export async function products(root, ctx) {
   let q = '';
   const list = h('div');
   const gname = (id) => groups.find((g) => g.id === id)?.name || 'No group';
-  const card = (p) => h('div', { class: 'card' },
+  const card = (p) => h('div', { class: 'card pcard' }, photoEl(p, true), h('div', {},
     h('div', { class: 'row' }, h('b', {}, p.name), h('span', { class: 'tag ' + (p.active ? '' : 'off') }, p.active ? 'Active' : 'Hidden')),
     h('div', { class: 'mu' }, `${gname(p.group_id)} · base unit: ${p.base_unit}`),
     h('small', {}, p.units.filter((u) => u.factor !== 1).map((u) => `1 ${u.unit_name} = ${u.factor} ${p.base_unit}`).join(' · ') || 'No other units'),
-    !ctx.ro && h('div', { class: 'wrap' }, h('button', { class: 'btn sm ghost', onclick: () => form(p) }, 'Edit / rates')));
+    !ctx.ro && h('div', { class: 'wrap' }, h('button', { class: 'btn sm ghost', onclick: () => form(p) }, 'Edit / rates / photo'))));
   const draw = () => list.replaceChildren(...ps.filter((p) => p.name.toLowerCase().includes(q)).map(card), ...(ps.length ? [] : [h('p', { class: 'mu' }, 'No products yet.')]));
 
   async function form(p) {
@@ -25,7 +26,18 @@ export async function products(root, ctx) {
     const alts = [0, 1, 2].map((i) => { const u = p?.units.filter((x) => x.factor !== 1)[i]; return { n: h('input', { value: u?.unit_name || '', placeholder: 'crate, box, jar' }), f: h('input', { type: 'number', step: 'any', value: u?.factor || '', placeholder: 'base units' }) }; });
     const rin = rates.map((r) => ({ r, el: h('input', { type: 'number', step: 'any', inputmode: 'decimal', value: rs(r.rate_paise), placeholder: 'missing' }) }));
     const err = h('div', { class: 'err' });
-    const body = h('div', {},
+    let pending = null;   // photo chosen for a product that is not saved yet
+    const cur = p || {}, photoBox = h('div', { class: 'pcard', style: 'margin-bottom:8px' });
+    const file = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: async (e) => {
+      const f0 = e.target.files[0]; e.target.value = ''; if (!f0) return;
+      try { const url = await shrinkImage(f0); if (p) { await api(`/products/${p.id}/photo`, { method: 'PUT', body: { data_url: url } }); cur.photo_v = String(Date.now()); toast('Photo saved'); } else pending = url; showPhoto(); } catch (x) { toast(x.message); }
+    } });
+    const showPhoto = () => photoBox.replaceChildren(pending ? h('img', { class: 'pimg big', src: pending }) : photoEl(cur.photo_v ? cur : { photo_v: null }, true), h('div', {}, h('div', { class: 'wrap', style: 'margin-top:0' },
+      h('button', { type: 'button', class: 'btn sm ghost', onclick: () => file.click() }, cur.photo_v || pending ? 'Change photo' : 'Add photo'),
+      (cur.photo_v || pending) && h('button', { type: 'button', class: 'btn sm ghost', onclick: async () => { try { if (p && cur.photo_v) { await api(`/products/${p.id}/photo`, { method: 'DELETE' }); cur.photo_v = null; } pending = null; showPhoto(); } catch (x) { toast(x.message); } } }, 'Remove')),
+      h('small', {}, 'Take or choose a picture. It is made small automatically.')), file);
+    if (p) cur.id = p.id; showPhoto();
+    const body = h('div', {}, photoBox,
       h('label', {}, h('span', {}, 'Product name'), f.name), h('label', {}, h('span', {}, 'Group'), f.group),
       h('label', {}, h('span', {}, 'Base unit (rates are per base unit). Use nos for packed goods'), f.base, p && h('small', {}, 'Do not change the base unit once orders exist.')),
       h('h3', {}, 'Other units (1 unit = how many base units)'), ...alts.map((a) => h('div', { class: 'alt', style: 'margin-bottom:6px' }, a.n, a.f)),
@@ -38,7 +50,8 @@ export async function products(root, ctx) {
         const units = alts.filter((a) => a.n.value.trim() && +a.f.value > 0).map((a) => ({ unit_name: a.n.value.trim(), factor: +a.f.value }));
         const changed = rin.filter(({ r, el }) => paise(el.value) !== null && paise(el.value) !== r.rate_paise).map(({ r, el }) => ({ price_list_id: r.price_list_id, rate_paise: paise(el.value) }));
         const b = { name: f.name.value.trim(), group_id: f.group.value ? +f.group.value : null, base_unit: base, gst_rate: p?.gst_rate || 0, active: f.active.checked, units, rates: changed };
-        await api(p ? '/products/' + p.id : '/products', { method: p ? 'PUT' : 'POST', body: b });
+        const saved = await api(p ? '/products/' + p.id : '/products', { method: p ? 'PUT' : 'POST', body: b });
+        if (!p && pending) await api(`/products/${saved.id}/photo`, { method: 'PUT', body: { data_url: pending } });
         toast('Saved'); close(); reload();
       } catch (e) { err.textContent = e.message; }
     } }]);
@@ -46,4 +59,18 @@ export async function products(root, ctx) {
   draw();
   put(root, h('div', { class: 'row' }, h('h2', {}, `Products (${ps.length})`), !ctx.ro && h('button', { class: 'btn', onclick: () => form(null) }, '+ Add')),
     h('input', { placeholder: 'Search products', oninput: (e) => { q = e.target.value.toLowerCase(); draw(); } }), h('div', { style: 'height:10px' }), list);
+}
+
+// Resize a picked photo to at most 320 px and compress it (JPEG), small enough to store cheaply (about 20-60 KB).
+function shrinkImage(file, maxSide = 320) {
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, maxSide / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      let q = 0.8, out = c.toDataURL('image/jpeg', q); while (out.length > 120000 && q > 0.35) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+      res(out);
+    };
+    img.onerror = () => rej(new Error('Could not read that picture')); img.src = url;
+  });
 }

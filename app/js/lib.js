@@ -1,4 +1,5 @@
 import { h } from './ui.js';
+import { API_BASE } from './api.js';
 export const money = (p) => '₹' + (p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 export const rateStr = (p) => String(+(p / 100).toFixed(4));
 export const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -42,4 +43,16 @@ export function groupProducts(prods) {
   const m = new Map();
   [...prods].sort((a, b) => (a.group_name || '\uffff').localeCompare(b.group_name || '\uffff') || a.name.localeCompare(b.name)).forEach((p) => { const k = p.group_name || 'Other'; if (!m.has(k)) m.set(k, []); m.get(k).push(p); });
   return [...m];
+}
+
+// AM / PM chip (amber / indigo) and matching card class
+export const sessTag = (s) => h('span', { class: 'tag ' + (s === 'AM' ? 'am' : 'pm') }, s);
+export const sessCls = (s) => (s === 'AM' ? ' s-am' : s === 'PM' ? ' s-pm' : '');
+// Product photo, or a placeholder box when the product has none. `p` needs product_id (or id) and photo_v.
+export function photoEl(p, big) {
+  const id = p.product_id ?? p.id;
+  if (!p.photo_v) return h('div', { class: 'pimg ph' + (big ? ' big' : '') }, '📦');
+  const img = h('img', { class: 'pimg' + (big ? ' big' : ''), loading: 'lazy', alt: '', src: `${API_BASE}/api/photos/${id}?v=${encodeURIComponent(p.photo_v)}` });
+  img.onerror = () => img.replaceWith(h('div', { class: 'pimg ph' + (big ? ' big' : '') }, '📦'));
+  return img;
 }

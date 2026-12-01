@@ -17,5 +17,5 @@ const env = { DB, JWT_SECRET: 'test-secret', SETUP_KEY: 'k', PBKDF2_ITER: '1000'
 http.createServer(async (rq, rs) => {
   const body = ['GET', 'HEAD', 'OPTIONS'].includes(rq.method) ? undefined : await new Promise((r) => { let d = ''; rq.on('data', (x) => (d += x)); rq.on('end', () => r(d)); });
   const res = await app.fetch(new Request('http://x' + rq.url, { method: rq.method, headers: rq.headers, body: body || undefined }), env);
-  rs.writeHead(res.status, Object.fromEntries(res.headers)); rs.end(await res.text());
+  rs.writeHead(res.status, Object.fromEntries(res.headers)); rs.end(Buffer.from(await res.arrayBuffer()));
 }).listen(+process.argv[2] || 8787, () => console.log('dev API ready'));

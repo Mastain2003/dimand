@@ -14,7 +14,11 @@ const lc = (s) => t(s).toLowerCase();
 const KINDS = {
   async routes(rows, X, bad, R) {
     const seen = new Set();
-    rows.forEach((r, i) => { const n = t(get(r, 'route', 'name', 'routename')); if (!n) return bad(i, 'Route name is empty'); if (seen.has(lc(n))) return bad(i, 'Duplicate route in this file'); seen.add(lc(n)); R.st.push(X.db.prepare('INSERT OR IGNORE INTO routes(name) VALUES(?)').bind(n)); R.ok++; });
+    rows.forEach((r, i) => {
+      const n = t(get(r, 'route', 'name', 'routename')), open = ['yes', 'y', '1', 'true'].includes(lc(get(r, 'open', 'openroute')));   // Open = not tied to cities (Republic Day, DCS Supply ...)
+      if (!n) return bad(i, 'Route name is empty'); if (seen.has(lc(n))) return bad(i, 'Duplicate route in this file'); seen.add(lc(n));
+      R.st.push(X.db.prepare('INSERT OR IGNORE INTO routes(name) VALUES(?)').bind(n)); if (open) R.st.push(X.db.prepare('UPDATE routes SET open_route=1 WHERE name=?').bind(n)); R.ok++;
+    });
   },
   async cities(rows, X, bad, R) {
     const routes = new Map((await all(X.db.prepare('SELECT id,name FROM routes'))).map((r) => [lc(r.name), r.id])), seen = new Set();
@@ -26,7 +30,9 @@ const KINDS = {
   },
   async pricelists(rows, X, bad, R) {
     rows.forEach((r, i) => {
-      const n = t(get(r, 'name', 'pricelist', 'pricelistname')), ty = lc(get(r, 'type'));
+      const n = t(get(r, 'name', 'pricelist', 'pricelistname')); let ty = lc(get(r, 'type'));
+      if (/superstockist/.test(lc(n).replace(/[^a-z]/g, '') + ty.replace(/[^a-z]/g, ''))) { R.warn.add('Super Stockist price list skipped for now'); return; }
+      if (ty === 'institution') ty = 'institutional';
       if (!n) return bad(i, 'Price list name is empty'); if (!['distributor', 'retailer', 'mrp', 'institutional'].includes(ty)) return bad(i, 'Type must be distributor, retailer, mrp or institutional');
       R.st.push(X.db.prepare('INSERT INTO price_lists(name,type,active) VALUES(?,?,1) ON CONFLICT(name) DO UPDATE SET type=excluded.type').bind(n, ty)); R.ok++;
     });
@@ -59,10 +65,11 @@ const KINDS = {
     });
   },
   async distributors(rows, X, bad, R) {
+    const pmFix = (v) => { const x = time(v); if (x && x < '12:00') { R.warn.add('PM cutoff before noon (for example 07:30) was read as PM (19:30)'); return String(+x.slice(0, 2) + 12).padStart(2, '0') + x.slice(2); } return x; };
     const db = X.db, cities = new Map((await all(db.prepare('SELECT id,name FROM cities'))).map((c) => [lc(c.name), c.id])), pls = new Map((await all(db.prepare("SELECT id,name FROM price_lists WHERE type='distributor'"))).map((p) => [lc(p.name), p.id]));
     const mobs = rows.map((r) => mob(get(r, 'mobile', 'phone', 'mobileno'))).filter(Boolean), ex = new Map(mobs.length ? (await all(db.prepare(`SELECT mobile,role,party_id FROM users WHERE mobile IN (${inList(mobs)})`).bind(...mobs))).map((u) => [u.mobile, u]) : []), seen = new Set();
     for (let i = 0; i < rows.length; i++) {
-      const r = rows[i], name = t(get(r, 'name', 'distributor', 'distributorname')), city = t(get(r, 'city')), m = mob(get(r, 'mobile', 'phone', 'mobileno')), plName = t(get(r, 'pricelist', 'distributorpricelist')), gstin = t(get(r, 'gstin')) || null, am = time(get(r, 'amcutoff', 'am')), pm = time(get(r, 'pmcutoff', 'pm'));
+      const r = rows[i], name = t(get(r, 'name', 'distributor', 'distributorname')), city = t(get(r, 'city')), m = mob(get(r, 'mobile', 'phone', 'mobileno')), plName = t(get(r, 'pricelist', 'distributorpricelist')), gstin = t(get(r, 'gstin')) || null, am = time(get(r, 'amcutoff', 'am')), pm = pmFix(get(r, 'pmcutoff', 'pm'));
       if (!name) { bad(i, 'Distributor name is empty'); continue; } if (!cities.has(lc(city))) { bad(i, `City "${city}" not found (add it in the Cities sheet first)`); continue; }
       if (!m) { bad(i, 'Mobile must be a 10-digit number'); continue; } if (seen.has(m)) { bad(i, 'Same mobile appears twice in this chunk'); continue; } seen.add(m);
       if (plName && !pls.has(lc(plName))) { bad(i, `Price list "${plName}" is not a distributor-type price list`); continue; } if (am === null || pm === null) { bad(i, 'Cutoff times must look like 09:00'); continue; }
@@ -99,16 +106,44 @@ const KINDS = {
       R.ok++;
     }
   },
+  async customers(rows, X, bad, R) {   // Institution, DCS, Direct Retailer, FOC: no login, staff enter their demands
+    const db = X.db, sq = (v) => lc(v).replace(/[^a-z]/g, '');
+    const types = new Map(); (await all(db.prepare('SELECT code,label FROM customer_types'))).forEach((x) => { types.set(sq(x.code), x.code); types.set(sq(x.label), x.code); }); types.set('retailer', 'direct_retailer'); types.set('foc', 'foc');
+    const cities = new Map((await all(db.prepare('SELECT id,name,route_id FROM cities'))).map((c) => [lc(c.name), c])), routes = new Map((await all(db.prepare('SELECT id,name FROM routes'))).map((r) => [lc(r.name), r])), pls = new Map((await all(db.prepare('SELECT id,name FROM price_lists'))).map((p) => [lc(p.name), p.id]));
+    const keys = rows.map((r) => lc(t(get(r, 'name', 'customer', 'customername')).replace(/\s+/g, ' '))).filter(Boolean), ex = new Map(keys.length ? (await all(db.prepare(`SELECT id,name_key FROM customers WHERE name_key IN (${inList(keys)})`).bind(...keys))).map((c) => [c.name_key, c.id]) : []), seen = new Set();
+    rows.forEach((r, i) => {
+      const name = t(get(r, 'name', 'customer', 'customername')).replace(/\s+/g, ' '), key = lc(name), tyRaw = t(get(r, 'type', 'customertype')), cityName = t(get(r, 'city')), routeName = t(get(r, 'route')), plName = t(get(r, 'pricelist')), mRaw = t(get(r, 'mobile', 'phone')), aRaw = t(get(r, 'active'));
+      if (!name) return bad(i, 'Name is empty'); if (seen.has(key)) return bad(i, 'Same customer appears twice in this chunk'); seen.add(key);
+      if (sq(tyRaw) === 'distributor' || sq(tyRaw) === 'superstockist') return bad(i, 'Distributors log in, so they belong in the Distributors sheet');
+      const type = types.get(sq(tyRaw)); if (!type) return bad(i, `Type "${tyRaw}" is not known (use Institution, DCS, Direct Retailer or FOC)`);
+      let cityId = null, routeId = null, setPlace = false;
+      if (cityName) { const c = cities.get(lc(cityName)); if (!c) return bad(i, `City "${cityName}" not found (add it in the Cities sheet first)`); cityId = c.id; routeId = c.route_id; setPlace = true;
+        if (routeName && routes.get(lc(routeName))?.id !== c.route_id) return bad(i, `Route "${routeName}" is not the route of ${cityName}. Leave Route empty; the city decides it`); }
+      else if (routeName) { const rt = routes.get(lc(routeName)); if (!rt) return bad(i, `Route "${routeName}" not found (add it in the Routes sheet first)`); routeId = rt.id; setPlace = true; R.st.push(db.prepare('UPDATE routes SET open_route=1 WHERE id=?').bind(rt.id)); }   // a route used without a city is an open route
+      if (plName && !pls.has(lc(plName))) return bad(i, `Price list "${plName}" not found`); const pl = plName ? pls.get(lc(plName)) : null;
+      const mobile = mRaw ? mob(mRaw) : null; if (mRaw && !mobile) return bad(i, 'Mobile must be a 10-digit number (or leave it empty)');
+      const active = aRaw === '' ? null : ['0', 'no', 'n', 'false', 'inactive'].includes(lc(aRaw)) ? 0 : 1, gstin = t(get(r, 'gstin')) || null, addr = t(get(r, 'address')) || null, id = ex.get(key);
+      if (id) R.st.push(db.prepare(`UPDATE customers SET name=?,type=?,price_list_id=COALESCE(?,price_list_id),mobile=COALESCE(?,mobile),gstin=COALESCE(?,gstin),address=COALESCE(?,address),active=COALESCE(?,active)${setPlace ? ',city_id=?,route_id=?' : ''} WHERE id=?`).bind(name, type, pl, mobile, gstin, addr, active, ...(setPlace ? [cityId, routeId] : []), id));
+      else R.st.push(db.prepare('INSERT INTO customers(name,name_key,type,city_id,route_id,price_list_id,mobile,gstin,address,active) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(name, key, type, cityId, routeId, pl, mobile, gstin, addr, active ?? 1));
+      R.ok++;
+    });
+  },
   async balances(rows, X, bad, R) {   // opening balances: one ledger entry per account, only once
     const db = X.db, dists = await all(db.prepare("SELECT d.id,d.name,u.mobile FROM distributors d LEFT JOIN users u ON u.role='distributor' AND u.party_id=d.id")), dm = new Map();
     dists.forEach((d) => { dm.set(lc(d.name), d); if (d.mobile) dm.set(d.mobile, d); });
-    const mobs = rows.map((r) => mob(get(r, 'who', 'mobile', 'retailer', 'name'))).filter(Boolean), rm = new Map(mobs.length ? (await all(db.prepare(`SELECT mobile,party_id FROM users WHERE role='retailer' AND mobile IN (${inList(mobs)})`).bind(...mobs))).map((u) => [u.mobile, u.party_id]) : []);
-    const acc = rows.map((r) => { const ty = lc(get(r, 'type')), w = t(get(r, 'who', 'mobile', 'retailer', 'name')); return ty === 'retailer' ? ['retailer', rm.get(mob(w))] : ty === 'distributor' ? ['distributor', (dm.get(lc(w)) || dm.get(mob(w) || ''))?.id] : [null, null]; });
-    const have = new Set(); for (const ty of ['retailer', 'distributor']) { const ids = acc.filter((a) => a[0] === ty && a[1]).map((a) => a[1]); if (ids.length) (await all(db.prepare(`SELECT account_id FROM ledger_entries WHERE account_type=? AND source_type='opening' AND account_id IN (${inList(ids)})`).bind(ty, ...ids))).forEach((x) => have.add(ty + x.account_id)); }
+    const who = (r) => t(get(r, 'who', 'mobile', 'retailer', 'name')), ckey = (w) => lc(w.replace(/\s+/g, ' '));
+    const mobs = rows.map((r) => mob(who(r))).filter(Boolean), rm = new Map(mobs.length ? (await all(db.prepare(`SELECT mobile,party_id FROM users WHERE role='retailer' AND mobile IN (${inList(mobs)})`).bind(...mobs))).map((u) => [u.mobile, u.party_id]) : []);
+    const ck = rows.map((r) => ckey(who(r))).filter(Boolean), cm = new Map(ck.length ? (await all(db.prepare(`SELECT c.id,c.name_key,c.type,ct.has_ledger,ct.label FROM customers c JOIN customer_types ct ON ct.code=c.type WHERE c.name_key IN (${inList(ck)})`).bind(...ck))).map((c) => [c.name_key, c]) : []);
+    const acc = rows.map((r) => { const ty = lc(get(r, 'type')), w = who(r);
+      if (ty === 'retailer') return ['retailer', rm.get(mob(w))]; if (ty === 'distributor') return ['distributor', (dm.get(lc(w)) || dm.get(mob(w) || ''))?.id];
+      if (ty) { const c = cm.get(ckey(w)); if (c && !c.has_ledger) return ['customer', null, `${c.label} customers have no balance or payments`]; if (c || ['institution', 'customer', 'dcs', 'foc', 'directretailer', 'direct retailer'].includes(ty)) return ['customer', c?.id]; }
+      return [null, null]; });
+    const have = new Set(); for (const ty of ['retailer', 'distributor', 'customer']) { const ids = acc.filter((a) => a[0] === ty && a[1]).map((a) => a[1]); if (ids.length) (await all(db.prepare(`SELECT account_id FROM ledger_entries WHERE account_type=? AND source_type='opening' AND account_id IN (${inList(ids)})`).bind(ty, ...ids))).forEach((x) => have.add(ty + x.account_id)); }
     const seen = new Set();
     rows.forEach((r, i) => {
-      const [ty, id] = acc[i], amount = num(get(r, 'amount')), dc = lc(get(r, 'drcr', 'dr/cr', 'drorcr')) || 'dr', date = t(get(r, 'date')) || X.today;
-      if (!ty) return bad(i, 'Type must be retailer or distributor'); if (!id) return bad(i, `${ty} "${t(get(r, 'who', 'mobile', 'retailer', 'name'))}" not found (import them first)`);
+      if (t(get(r, 'amount')) === '' || num(get(r, 'amount')) === 0) { R.warn.add('Opening-balance rows with no amount (or 0) were skipped: nothing to carry forward'); return; }
+      const [ty, id, err] = acc[i], amount = num(get(r, 'amount')), dc = lc(get(r, 'drcr', 'dr/cr', 'drorcr')) || 'dr', date = t(get(r, 'date')) || X.today;
+      if (err) return bad(i, err); if (!ty) return bad(i, 'Type must be retailer, distributor or institution'); if (!id) return bad(i, `${ty} "${who(r)}" not found (import them first)`);
       if (!(amount > 0)) return bad(i, 'Amount must be above 0'); if (!['dr', 'cr'].includes(dc)) return bad(i, 'Dr/Cr must be Dr (they owe) or Cr (advance)'); if (!/^\d{4}-\d\d-\d\d$/.test(date)) return bad(i, 'Date must look like 2026-04-01');
       if (have.has(ty + id) || seen.has(ty + id)) return bad(i, 'An opening balance already exists for this account'); seen.add(ty + id);
       const p = Math.round(amount * 100), sign = dc === 'dr' ? 1 : -1;

@@ -1,7 +1,7 @@
 import { put, h, toast } from '../ui.js';
 import { api } from '../api.js';
 
-const ORDER = [['routes', 'Routes', ['routes', 'route']], ['cities', 'Cities', ['cities', 'city']], ['pricelists', 'Price lists', ['pricelists', 'pricelist']], ['products', 'Products', ['products', 'product']], ['distributors', 'Distributors', ['distributors', 'distributor']], ['retailers', 'Retailers', ['retailers', 'retailer']], ['balances', 'Opening balances', ['openingbalances', 'balances', 'opening']]];
+const ORDER = [['routes', 'Routes', ['routes', 'route']], ['cities', 'Cities', ['cities', 'city']], ['pricelists', 'Price lists', ['pricelists', 'pricelist']], ['products', 'Products', ['products', 'product']], ['distributors', 'Distributors', ['distributors', 'distributor']], ['retailers', 'Retailers', ['retailers', 'retailer']], ['customers', 'Customers (no login)', ['customers', 'customerswithoutlogin', 'customer']], ['balances', 'Opening balances', ['openingbalances', 'balances', 'opening']]];
 const CHUNK = 20, norm = (s) => String(s).toLowerCase().replace(/[^a-z]/g, '');
 const SHEETJS = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
 const loadXLSX = () => (window.XLSX ? Promise.resolve(window.XLSX) : new Promise((res, rej) => { const s = document.createElement('script'); s.src = SHEETJS; s.onload = () => res(window.XLSX); s.onerror = () => rej(new Error('Could not load the Excel reader. Check your internet connection.')); document.head.append(s); }));

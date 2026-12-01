@@ -1,11 +1,12 @@
-import { h, toast, modal, pwBox } from './ui.js';
+import { h, toast, modal, pwBox, setDock } from './ui.js';
 import { fmtTime } from './lib.js';
 import { api, getToken, setToken } from './api.js';
 import { distributors } from './screens/dist.js';
 import { products } from './screens/products.js';
 import { priceLists } from './screens/prices.js';
 import { masters } from './screens/masters.js';
-import { settings, account, changePassword, accountCard } from './screens/settings.js';
+import { settings, account, changePassword, accountCard, applyTheme } from './screens/settings.js';
+applyTheme();
 import { newDemand, myDemands, myLedger, myPrices } from './screens/retailer.js';
 import { inbox, retailers, distAccount } from './screens/distributor.js';
 import { dCompany } from './screens/dcompany.js';
@@ -28,7 +29,7 @@ async function refreshBrand() {
   try { brand = { ...DEF, ...(await api('/brand')) }; localStorage.setItem('brand', JSON.stringify(brand)); } catch {}
   applyBrand(); ctx.brand = brand;
 }
-const ctx = { get user() { return user; }, brand, ro: true, refreshBrand, logout() { setToken(null); user = null; start(); } };
+const ctx = { get user() { return user; }, brand, ro: true, gen: 0, refreshBrand, logout() { setToken(null); user = null; start(); } };
 
 function loginScreen() {
   const m = h('input', { type: 'tel', placeholder: 'Mobile number', autocomplete: 'username', value: localStorage.getItem('lastMobile') || '' }), p = h('input', { type: 'password', placeholder: 'Password', autocomplete: 'current-password' }), err = h('div', { class: 'err' });
@@ -63,16 +64,19 @@ const T = {
 function showApp() {
   ctx.ro = user.role !== 'admin';
   const tabs = T[user.role] || [['home', 'Home', '🏠', soon], ['me', 'Account', '👤', account]];
-  const main = h('main'), nav = h('nav', { class: 'tabs' }), badge = h('i', { style: 'display:none' });
+  const main = h('main'), nav = h('nav', { class: 'tabs' }), dock = h('div', { id: 'dock', class: 'dock' }), badge = h('i', { style: 'display:none' });
   const bell = h('button', { class: 'bell', onclick: async () => { try { const r = await api('/notifications'); modal('Notifications', h('div', {}, r.items.length ? r.items.map((n) => h('div', { class: 'card', style: n.is_read ? '' : 'border-left:4px solid var(--ac)' }, h('div', {}, n.message), h('small', {}, fmtTime(n.at)))) : h('p', { class: 'mu' }, 'Nothing yet.')), [{ label: 'Close', run: (c) => c() }]); await api('/notifications/read', { method: 'POST' }); badge.style.display = 'none'; } catch (e) { toast(e.message); } } }, '🔔', badge);
   const refreshBell = () => api('/notifications').then((r) => { badge.textContent = r.unread; badge.style.display = r.unread ? '' : 'none'; }).catch(() => {});
   const draw = () => {
     const k = location.hash.slice(1), t = tabs.find((x) => x[0] === k) || tabs[0];
     nav.replaceChildren(...tabs.map((x) => h('button', { class: x === t ? 'on' : '', onclick: () => { location.hash = x[0]; } }, h('span', {}, x[2]), x[1])));
-    t[3](main, ctx); refreshBell();
+    ctx.gen++; setDock(null); t[3](main, ctx); refreshBell();   // gen lets a slow screen notice that you have already moved to another tab
   };
   window.onhashchange = draw;
-  root.replaceChildren(h('header', { class: 'top' }, h('img', { src: brand.logo, alt: '' }), h('b', {}, brand.name), h('small', {}, user.name), bell), main, nav);
+  root.replaceChildren(h('header', { class: 'top' }, h('img', { src: brand.logo, alt: '' }), h('b', {}, brand.name), h('small', {}, user.name), bell), main, dock, nav);
+  const sync = () => { const r = document.documentElement.style; r.setProperty('--nav-h', nav.offsetHeight + 'px'); r.setProperty('--dock-h', dock.offsetHeight + 'px'); };   // keeps the page content clear of the fixed bars
+  if (window.ResizeObserver) { const ro = new ResizeObserver(sync); ro.observe(nav); ro.observe(dock); }
+  sync();
   draw();
 }
 async function start() {

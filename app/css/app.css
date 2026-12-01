@@ -1,5 +1,7 @@
-:root{--ac:#1a1fd1;--bg:#f3f5f8;--sf:#fff;--tx:#14202b;--mu:#5f6f7b;--ln:#dde3e9;--er:#b4412f;--ok:#23783f;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--bg:#0f161c;--sf:#18222b;--tx:#e8eef2;--mu:#94a4af;--ln:#283540;--er:#ef8a78;--ok:#6fcf8d;color-scheme:dark}}
+:root{--ac:#1a1fd1;--bg:#f3f5f8;--sf:#fff;--tx:#14202b;--mu:#5f6f7b;--ln:#dde3e9;--er:#b4412f;--ok:#23783f;--am:#b45309;--am-bg:#fef3c7;--am-solid:#b45309;--am-on:#fff;--pm:#4338ca;--pm-bg:#e0e7ff;--pm-solid:#4338ca;--pm-on:#fff;color-scheme:light}
+/* Theme: follows the device by default; the user can force light or dark in Settings (html[data-theme]) */
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f161c;--sf:#18222b;--tx:#e8eef2;--mu:#94a4af;--ln:#283540;--er:#ef8a78;--ok:#6fcf8d;--am:#fbbf24;--am-bg:#3a2a07;--am-solid:#f59e0b;--am-on:#1a1100;--pm:#a5b4fc;--pm-bg:#23265a;--pm-solid:#818cf8;--pm-on:#0d0f2b;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f161c;--sf:#18222b;--tx:#e8eef2;--mu:#94a4af;--ln:#283540;--er:#ef8a78;--ok:#6fcf8d;--am:#fbbf24;--am-bg:#3a2a07;--am-solid:#f59e0b;--am-on:#1a1100;--pm:#a5b4fc;--pm-bg:#23265a;--pm-solid:#818cf8;--pm-on:#0d0f2b;color-scheme:dark}
 *{box-sizing:border-box}html,body{margin:0}body{background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 #app{min-height:100vh;padding-bottom:calc(64px + env(safe-area-inset-bottom,0px))}
 header.top{position:sticky;top:0;z-index:5;background:var(--ac);color:#fff;display:flex;align-items:center;gap:10px;padding:calc(8px + env(safe-area-inset-top,0px)) 14px 8px}
@@ -44,3 +46,32 @@ table.led{font-size:13px}table.led th{font-size:12px;color:var(--mu);text-align:
 .ghead{display:flex;align-items:center;gap:8px;padding:10px 2px;border-bottom:1px solid var(--ln);cursor:pointer;user-select:none}.ghead b{flex:1}.gsec+.gsec .ghead{margin-top:4px}
 .sheet.tall{display:flex;flex-direction:column}.sheet.tall>div:nth-child(2){flex:1;display:flex;flex-direction:column}.sheet.tall .bar{margin-top:auto}
 .sheet.tall>div:nth-child(2)>div:last-child{flex:1;display:flex;flex-direction:column}
+
+/* ---------- Part 1 ---------- */
+#app{padding-bottom:calc(var(--nav-h,64px) + var(--dock-h,0px) + 12px)}
+.dock{position:fixed;left:0;right:0;bottom:var(--nav-h,64px);z-index:6}
+.dock:not(:empty){background:var(--bg);border-top:1px solid var(--ln);padding:8px 12px}
+.dock>*{max-width:736px;margin-left:auto;margin-right:auto}
+.dock .bar{position:static;margin-bottom:0;box-shadow:none}
+.sheet{padding:14px 16px 0}
+.sheet>:last-child{margin-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
+.sheet .btns{position:sticky;bottom:0;z-index:2;background:var(--sf);margin:12px -16px 0;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--ln)}
+.sheet>.btns:last-child{margin-bottom:0}
+.sheet .bar{position:sticky;bottom:0;z-index:2;margin:0 -16px;border:0;border-top:1px solid var(--ln);border-radius:0;box-shadow:none;background:var(--sf);padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px))}
+.sheet.tall>div:nth-child(2){margin-bottom:0}
+/* AM = amber, PM = indigo */
+.tag.am{background:var(--am-bg);color:var(--am);border-color:var(--am);font-weight:600}.tag.pm{background:var(--pm-bg);color:var(--pm);border-color:var(--pm);font-weight:600}
+.card.s-am{border-left:4px solid var(--am)}.card.s-pm{border-left:4px solid var(--pm)}
+.sess button.s-am b{color:var(--am)}.sess button.s-pm b{color:var(--pm)}
+.sess button.s-am.on{border-color:var(--am);background:var(--am-bg)}.sess button.s-pm.on{border-color:var(--pm);background:var(--pm-bg)}
+.seg button.s-am.on{background:var(--am-solid);color:var(--am-on)}.seg button.s-pm.on{background:var(--pm-solid);color:var(--pm-on)}
+/* product photo (or placeholder) */
+.pimg{width:44px;height:44px;border-radius:8px;object-fit:cover;background:var(--bg);border:1px solid var(--ln);flex:none;display:block}
+.pimg.ph{display:flex;align-items:center;justify-content:center;font-size:20px;opacity:.55}
+.pimg.big{width:64px;height:64px}
+.prow{grid-template-columns:44px 1fr 86px 70px;gap:8px}
+.pcard{display:flex;gap:10px;align-items:center}.pcard>div{flex:1;min-width:0}
+.ghead.open b{color:var(--ac)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .ghead.open b{color:var(--tx)}}
+:root[data-theme="dark"] .ghead.open b{color:var(--tx)}
+.seg{overflow-x:auto}.seg button{white-space:nowrap;flex:1 0 auto;padding:8px 10px}

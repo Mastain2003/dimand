@@ -1,11 +1,11 @@
 import { put, h, modal, formModal, confirmBox, showSecret, seg, toast, loading, fail, paise } from '../ui.js';
 import { api } from '../api.js';
-import { money, rateStr, istToday, dshort, total, lineAmt, statusTag, itemsText, nosText, packText, ledgerTable, balText, orderUnits, groupProducts } from '../lib.js';
+import { money, rateStr, istToday, dshort, total, lineAmt, statusTag, itemsText, nosText, packText, ledgerTable, balText, orderUnits, groupProducts, sessTag, sessCls, photoEl } from '../lib.js';
 import { demandBuilder } from './retailer.js';
 import { accountCard } from './settings.js';
 
 const MODES = ['Cash', 'UPI', 'Cheque', 'Bank transfer'].map((m) => ({ v: m, l: m }));
-const F = { status: 'pending', session: '', date: '' };
+const F = { status: 'pending', session: '', date: '', q: '', focusQ: false };
 const STATUS_Q = { pending: 'submitted', open: 'approved,part_dispatched', done: 'dispatched,rejected,cancelled' };
 
 // ---------- approval sheet: edit quantity and rate per line, add products ----------
@@ -46,7 +46,7 @@ function dispatchSheet(d, done) {
 
 export async function inbox(root, ctx) {
   loading(root);
-  const q = new URLSearchParams({ status: STATUS_Q[F.status] }); if (F.session) q.set('session', F.session); if (F.date) q.set('date', F.date);
+  const q = new URLSearchParams({ status: STATUS_Q[F.status] }); if (F.session) q.set('session', F.session); if (F.date) q.set('date', F.date); if (F.q.trim()) q.set('q', F.q.trim());
   let ds; try { ds = await api('/d/demands?' + q); } catch (e) { return fail(root, e); }
   const reload = () => inbox(root, ctx);
   const sessionSheet = (d) => formModal('Change session', [{ k: 's', label: `Demand #${d.id} is now ${d.session}. Move to:`, type: 'select', options: [{ v: 'AM', l: 'AM' }, { v: 'PM', l: 'PM' }] }], { s: d.session === 'AM' ? 'PM' : 'AM' }, async (o) => { await api(`/d/demands/${d.id}/session`, { method: 'PATCH', body: { session: o.s } }); toast('Session changed'); reload(); });
@@ -55,7 +55,7 @@ export async function inbox(root, ctx) {
     async (o) => { const r = await api(`/d/demands/${d.id}/pull-out`, { method: 'POST', body: { session: o.s || undefined, reason: o.reason } }); toast(r.order_cancelled ? 'Pulled out. The order is now empty and cancelled.' : 'Pulled out. The company has been notified.'); reload(); }, 'Pull out');
   const card = (d) => {
     const lines = d.approved || d.items, got = d.dispatched_base || {};
-    return h('div', { class: 'card' }, h('div', { class: 'row' }, h('b', {}, d.shop_name), statusTag(d.status)), h('small', {}, `#${d.id} · ${d.session} · ${dshort(d.demand_date)}${d.company_order_id ? ' · in company order #' + d.company_order_id : ''}`),
+    return h('div', { class: 'card' + sessCls(d.session) }, h('div', { class: 'row' }, h('b', {}, d.shop_name), statusTag(d.status)), h('small', {}, `#${d.id} · `, sessTag(d.session), ` · ${dshort(d.demand_date)}${d.company_order_id ? ' · in company order #' + d.company_order_id : ''}`),
       h('div', {}, nosText(lines)), h('small', {}, `${d.approved ? 'Approved' : 'Requested'} ${money(total(lines))}${Object.keys(got).length ? ' · sent so far ' + lines.map((l) => `${l.name} ${+(got[l.product_id] || 0).toFixed(2)}/${l.qty_base}`).join(', ') : ''}`),
       h('div', { class: 'wrap' }, ['submitted', 'approved'].includes(d.status) && !d.dispatches.length && !d.company_order_id && h('button', { class: 'btn sm', onclick: () => approveSheet(d, reload) }, d.status === 'approved' ? 'Edit approval' : 'Approve / edit'),
         ['approved', 'part_dispatched'].includes(d.status) && h('button', { class: 'btn sm', onclick: () => dispatchSheet(d, reload) }, 'Dispatch'),
@@ -64,11 +64,14 @@ export async function inbox(root, ctx) {
         d.company_order_id && d.status === 'approved' && !d.dispatches.length && h('button', { class: 'btn sm ghost', onclick: () => pullSheet(d) }, 'Pull out of company order')));
   };
   const sums = {}; ds.filter((d) => !['rejected', 'cancelled'].includes(d.status)).forEach((d) => (d.approved || d.items).forEach((l) => { const k = l.name; sums[k] = sums[k] || { q: 0, b: l.base_unit }; sums[k].q += l.qty_base; }));
+  let timer; const searchEl = h('input', { type: 'search', placeholder: 'e.g. Gupta, 1234 or Milk', value: F.q, oninput: () => { F.q = searchEl.value; F.focusQ = true; clearTimeout(timer); timer = setTimeout(reload, 350); } });
   put(root, h('h2', {}, 'Retailer demands'),
-    seg([['pending', 'Waiting'], ['open', 'To dispatch'], ['done', 'Done']], F.status, (k) => { F.status = k; reload(); }), seg([['', 'AM + PM'], ['AM', 'AM'], ['PM', 'PM']], F.session, (k) => { F.session = k; reload(); }),
-    h('label', {}, h('span', {}, 'Date (leave empty for all)'), h('input', { type: 'date', value: F.date, onchange: (e) => { F.date = e.target.value; reload(); } })),
+    seg([['pending', 'Waiting'], ['open', 'To dispatch'], ['done', 'Done']], F.status, (k) => { F.status = k; F.focusQ = false; reload(); }), seg([['', 'AM + PM'], ['AM', 'AM'], ['PM', 'PM']], F.session, (k) => { F.session = k; F.focusQ = false; reload(); }),
+    h('label', {}, h('span', {}, 'Date (leave empty for all)'), h('input', { type: 'date', value: F.date, onchange: (e) => { F.date = e.target.value; F.focusQ = false; reload(); } })),
+    h('label', {}, h('span', {}, 'Search retailer, demand number or product'), searchEl),
     Object.keys(sums).length > 0 && h('div', { class: 'card', style: 'margin-top:10px' }, h('b', {}, `Total of these ${ds.length} demands`), Object.entries(sums).map(([n, v]) => h('div', { class: 'row' }, h('span', {}, n), h('b', {}, `${+v.q.toFixed(2)} ${v.b}`)))),
-    h('div', { style: 'height:8px' }), ds.length ? ds.map(card) : h('p', { class: 'mu' }, 'Nothing here.'));
+    h('div', { style: 'height:8px' }), ds.length ? ds.map(card) : h('p', { class: 'mu' }, F.q ? 'No demand matches your search.' : 'Nothing here.'));
+  if (F.focusQ) { searchEl.focus(); searchEl.setSelectionRange(searchEl.value.length, searchEl.value.length); }
 }
 
 // ---------- retailers ----------

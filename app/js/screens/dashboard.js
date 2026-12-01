@@ -35,7 +35,8 @@ export async function dashboard(root, ctx) {
   const total = keys.reduce((s, k) => s + (cur.get(k) || 0), 0), totalPrev = keys.reduce((s, k) => s + (prv.get(k) || 0), 0);
   const cmpRows = [['Selected day', V(cmp.value)], ['Same day last year', V(cmp.ly_same_day), cmp.ly_date], [`Last year, per day`, V(cmp.ly_avg)], ['Last month, per day', V(cmp.lm_avg)]];
   put(root, h('h2', {}, 'Dashboard'),
-    seg([['company', 'To distributors'], ['distributor', 'To retailers']], F.level, (k) => { F.level = k; redraw(); }),
+    seg([['company', 'Company sales'], ['distributor', 'Distributor sales']], F.level, (k) => { F.level = k; redraw(); }),
+    h('small', {}, F.level === 'company' ? 'Company sales = what the company dispatches to its customers (distributors).' : 'Distributor sales = what distributors dispatch to their retailers.'),
     seg([['7', '7d'], ['30', '30d'], ['90', '90d'], ['year', 'Year'], ['custom', 'Custom']], F.range, (k) => { F.range = k; redraw(); }),
     F.range === 'custom' && h('div', { class: 'filters' }, h('label', {}, h('span', {}, 'From'), h('input', { type: 'date', value: F.from || from, onchange: (e) => { F.from = e.target.value; redraw(); } })), h('label', {}, h('span', {}, 'To'), h('input', { type: 'date', value: F.to || to, onchange: (e) => { F.to = e.target.value; redraw(); } }))),
     h('div', { class: 'card', style: 'margin-top:8px' }, h('div', { class: 'filters' }, sel('route_id', 'Route', L.routes, () => { F.city_id = ''; F.distributor_id = ''; }), sel('city_id', 'City', cities, () => { F.distributor_id = ''; }), sel('distributor_id', 'Distributor', dists), sel('session', 'Session', [{ id: 'AM', name: 'AM' }, { id: 'PM', name: 'PM' }]),
