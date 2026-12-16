@@ -6,6 +6,7 @@ import { mountCompany } from './company.js';
 import { mountReports } from './reports.js';
 import { mountImport } from './import.js';
 import { mountCustomers } from './customers.js';
+import { mountCustomerOrders } from './corders.js';
 
 const app = new Hono();
 app.use('/api/*', cors());
@@ -254,6 +255,7 @@ mountCompany(app, { auth });
 mountReports(app, { auth });
 mountImport(app, { auth, iter });
 mountCustomers(app, { auth });
+mountCustomerOrders(app, { auth });
 
 app.get('/api/health', (c) => c.json({ ok: true }));
 export default app;

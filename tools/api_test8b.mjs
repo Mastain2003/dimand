@@ -1,0 +1,48 @@
+// Chunk B1 checks: staff orders for customers, institution ledger and payments
+const B='http://localhost:8787/api';let fails=0,n=0;
+const call=async(m,p,body,t)=>{const r=await fetch(B+p,{method:m,headers:{'Content-Type':'application/json',...(t?{Authorization:'Bearer '+t}:{})},body:body?JSON.stringify(body):undefined});return {s:r.status,d:await r.json()}};
+const ok=(name,c,x)=>{n++;if(!c){fails++;console.log('FAIL',name,JSON.stringify(x))}};
+const login=async(m,p)=>(await call('POST','/auth/login',{mobile:m,password:p})).d.token;
+await call('POST','/setup',{setup_key:'k',name:'Admin',mobile:'9000000001',password:'admin123'});const A=await login('9000000001','admin123');
+await call('POST','/routes',{name:'Ratlam City'},A);await call('POST','/routes',{name:'DCS Supply',open_route:1},A);await call('POST','/cities',{name:'Ratlam',route_id:1},A);
+for(const [x,t] of [['Distributor','distributor'],['Inst','institutional'],['MRP','mrp']])await call('POST','/price-lists',{name:x,type:t,active:1},A);
+const g=(await call('POST','/groups',{name:'Milk'},A)).d.id;
+const rates=[{price_list_id:1,rate_paise:5000},{price_list_id:2,rate_paise:5500},{price_list_id:3,rate_paise:5600}];
+const m1=(await call('POST','/products',{name:'Milk 1 Ltr',base_unit:'nos',group_id:g,active:true,units:[{unit_name:'crate',factor:12}],rates},A)).d.id;
+const only=(await call('POST','/products',{name:'Institution Only',base_unit:'nos',group_id:g,active:true,units:[],rates,visible_types:['institution']},A)).d.id;
+const mkc=async(b)=>(await call('POST','/customers',b,A)).d.id;
+const inst=await mkc({name:'Inst A',type:'institution',city_id:1,price_list_id:2}),dcs=await mkc({name:'DCS 1',type:'dcs',route_id:2,price_list_id:1}),foc=await mkc({name:'FOC 1',type:'foc'});
+let r=await call('GET','/c/customers/'+inst+'/products',null,A);ok('institution sees its price and the institution-only item',r.d.find(p=>p.product_id==m1).rate_paise==5500&&r.d.some(p=>p.product_id==only),r.d.map(p=>[p.name,p.rate_paise]));
+r=await call('GET','/c/customers/'+dcs+'/products',null,A);ok('DCS does not see the institution-only item',!r.d.some(p=>p.product_id==only),r.d.map(p=>p.name));
+r=await call('GET','/c/customers/'+foc+'/products',null,A);ok('FOC products carry rate 0',r.s==200&&r.d.length==1&&r.d.every(p=>p.rate_paise==0),r.d);
+r=await call('POST','/c/customer-orders',{customer_id:dcs,items:[{product_id:only,unit:'nos',qty:1}]},A);ok('hidden item cannot be ordered for DCS',r.s==400,r);
+r=await call('POST','/c/customer-orders',{customer_id:inst,items:[{product_id:m1,unit:'crate',qty:10}],note:'phone'},A);ok('institution order: 10 crates = 120 nos at 55',r.s==200&&r.d.total_paise==120*5500,r);const IO=r.d.id;
+r=await call('PUT','/c/customer-orders/'+IO,{items:[{product_id:m1,unit:'nos',qty:100}]},A);ok('edit while open (rate kept)',r.s==200&&r.d.total_paise==550000,r);
+r=await call('POST',`/c/customer-orders/${IO}/dispatch`,{items:[{product_id:m1,qty_base:40}]},A);ok('partial dispatch 40 nos',r.s==200&&r.d.status=='part_dispatched'&&r.d.total_paise==220000,r);
+r=await call('PUT','/c/customer-orders/'+IO,{items:[{product_id:m1,unit:'nos',qty:90}]},A);ok('edit refused after dispatch',r.s==400,r);
+r=await call('POST',`/c/customer-orders/${IO}/dispatch`,{items:[{product_id:m1,qty_base:61}]},A);ok('over-dispatch refused',r.s==400,r);
+r=await call('POST',`/c/customer-orders/${IO}/dispatch`,{items:[{product_id:m1,qty_base:30}],close_short:true},A);ok('close short ends the order',r.d.status=='dispatched',r);
+r=await call('GET','/c/customers/'+inst+'/ledger',null,A);ok('institution ledger: two dispatches, balance 70 x 55',r.d.entries.length==2&&r.d.entries.at(-1).balance_paise==385000&&r.d.entries[0].order_id==IO,r.d);
+r=await call('POST','/c/customer-payments',{customer_id:inst,amount_paise:100000,mode:'Bank',note:'NEFT'},A);ok('payment recorded',r.s==200,r);
+r=await call('GET','/c/customers/'+inst+'/ledger',null,A);const pay=r.d.entries.find(e=>e.pay_id);ok('balance after payment',r.d.entries.at(-1).balance_paise==285000,r.d.entries.map(e=>e.balance_paise));
+r=await call('POST','/c/customer-payments/'+pay.pay_id+'/reverse',{reason:'bounced'},A);ok('payment reversed',r.s==200,r);r=await call('POST','/c/customer-payments/'+pay.pay_id+'/reverse',{},A);ok('reverse only once',r.s==400,r);
+r=await call('GET','/c/ledgers',null,A);ok('ledger list: distributors and institutions, not DCS/FOC; institution balance back to 385000',r.d.some(x=>x.kind=='customer'&&x.name=='Inst A'&&x.balance_paise==385000)&&!r.d.some(x=>x.name=='DCS 1'||x.name=='FOC 1'),r.d);
+r=await call('POST','/c/customer-payments',{customer_id:dcs,amount_paise:100},A);ok('DCS has no payments',r.s==400&&/no balance/.test(r.d.error),r);
+r=await call('GET','/c/customers/'+inst+'/ledger',null,A);ok('ledger carries the reversal',r.d.entries.some(e=>e.source_type=='reversal'),r.d.entries.map(e=>e.source_type));
+r=await call('POST','/c/customer-orders',{customer_id:dcs,session:'AM',items:[{product_id:m1,unit:'nos',qty:20}]},A);const DO=r.d.id;r=await call('POST',`/c/customer-orders/${DO}/dispatch`,{items:[{product_id:m1,qty_base:20}]},A);ok('DCS order dispatched at DCS price list, no ledger entry',r.s==200&&r.d.total_paise==100000,r);
+r=await call('POST','/c/customer-orders',{customer_id:foc,items:[{product_id:m1,unit:'nos',qty:7}]},A);const FO=r.d.id;r=await call('POST',`/c/customer-orders/${FO}/dispatch`,{items:[{product_id:m1,qty_base:7}]},A);ok('FOC dispatch costs nothing',r.s==200&&r.d.total_paise==0,r);
+r=await call('POST','/c/customer-orders',{customer_id:inst,items:[{product_id:m1,unit:'nos',qty:5}]},A);const X=r.d.id;r=await call('POST',`/c/customer-orders/${X}/cancel`,null,A);ok('cancel an untouched order',r.s==200,r);r=await call('POST',`/c/customer-orders/${IO}/cancel`,null,A);ok('cannot cancel a dispatched order',r.s==400,r);
+r=await call('GET','/c/customer-orders?status=dispatched&q=inst',null,A);ok('order list: search by name, dispatch history attached',r.d.length==1&&r.d[0].customer_name=='Inst A'&&r.d[0].dispatches.length==2&&r.d[0].dispatched_base[m1]==70,r.d);
+r=await call('GET','/c/customer-orders?status=cancelled',null,A);ok('cancelled filter',r.d.length==1,r.d);
+// sales facts from customer dispatches (FOC left out of sales by default)
+const today=new Date(Date.now()+5.5*3600e3).toISOString().slice(0,10),spec=(o)=>({level:'company',measure:'amount',from:today,to:today,compare:{mode:'none'},group_by:'type',filters:{},...o});
+r=await call('POST','/c/reports/pivot',spec({}),A);const t=Object.fromEntries(r.d.rows.map(x=>[x.key,x.v]));ok('sales by type: institution and DCS counted, FOC left out',t.institution==385000&&t.dcs==100000&&!('foc' in t),t);
+r=await call('POST','/c/reports/pivot',spec({include_foc:true,measure:'qty'}),A);ok('include FOC: its 7 pieces appear',r.d.rows.find(x=>x.key=='foc').v==7,r.d.rows);
+r=await call('POST','/c/reports/pivot',spec({group_by:'route'}),A);ok('by route: city route and the open DCS route',r.d.rows.some(x=>x.label=='Ratlam City')&&r.d.rows.some(x=>x.label=='DCS Supply'),r.d.rows);
+r=await call('POST','/admin/rebuild-sales',{},A);r=await call('POST','/c/reports/pivot',spec({}),A);ok('rebuild reproduces customer sales',r.d.rows.find(x=>x.key=='institution').v==385000,r.d.rows);
+// permissions
+await call('POST','/users',{name:'Doc',mobile:'9444444444',role:'assistant',password:'doc12345'},A);const S=await login('9444444444','doc12345');
+r=await call('GET','/c/customer-orders',null,S);ok('assistant can read orders',r.s==200,r);r=await call('POST','/c/customer-orders',{customer_id:inst,items:[{product_id:m1,unit:'nos',qty:1}]},S);ok('assistant can create (approve_orders on by default)',r.s==200,r);
+r=await call('GET','/c/customers/'+inst+'/ledger',null,S);ok('assistant blocked from ledgers by default',r.s==403,r);r=await call('POST','/c/customer-payments',{customer_id:inst,amount_paise:100},S);ok('payments are admin-only',r.s==403,r);
+await call('PUT','/settings/assistant-perms',{approve_orders:false,dispatch:true,view_ledgers:true,view_reports:false},A);r=await call('POST','/c/customer-orders',{customer_id:inst,items:[{product_id:m1,unit:'nos',qty:1}]},S);ok('creating orders can be switched off',r.s==403,r);
+console.log(fails?`${fails} FAILED of ${n}`:`ALL ${n} PASSED`);

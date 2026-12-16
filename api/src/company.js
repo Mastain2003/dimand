@@ -31,7 +31,7 @@ export function mountCompany(app, { auth }) {
     });
   }
   async function ledgerOf(db, id) {
-    const rows = await all(db.prepare(`SELECT l.id,l.entry_date,l.session,l.dr_paise,l.cr_paise,l.source_type,l.source_id,cd.order_id,p.id pay_id,p.mode,p.note,p.reversed_of,
+    const rows = await all(db.prepare(`SELECT l.id,l.entry_date,l.session,l.dr_paise,l.cr_paise,l.source_type,l.source_id,l.note lnote,cd.order_id,p.id pay_id,p.mode,p.note,p.reversed_of,
       EXISTS(SELECT 1 FROM payments q WHERE q.reversed_of=p.id) reversed FROM ledger_entries l
       LEFT JOIN company_dispatches cd ON l.source_type='company_dispatch' AND cd.id=l.source_id LEFT JOIN payments p ON l.source_type IN ('payment','reversal') AND p.id=l.source_id
       WHERE l.account_type='distributor' AND l.account_id=? ORDER BY l.entry_date,l.id`).bind(id));
@@ -173,7 +173,7 @@ export function mountCompany(app, { auth }) {
   });
 
   // ======== ledgers and payments (distributor <-> company) ========
-  app.get('/api/c/ledgers', ...P('view_ledgers'), async (c) => c.json(await all(c.env.DB.prepare("SELECT d.id,d.name,ci.name city_name,COALESCE(b.balance_paise,0) balance_paise FROM distributors d JOIN cities ci ON ci.id=d.city_id LEFT JOIN account_balances b ON b.account_type='distributor' AND b.account_id=d.id ORDER BY d.name"))));
+  app.get('/api/c/ledgers', ...P('view_ledgers'), async (c) => c.json(await all(c.env.DB.prepare("SELECT * FROM (SELECT 'distributor' kind,d.id id,d.name name,ci.name city_name,'Distributor' type_label,COALESCE(b.balance_paise,0) balance_paise FROM distributors d JOIN cities ci ON ci.id=d.city_id LEFT JOIN account_balances b ON b.account_type='distributor' AND b.account_id=d.id UNION ALL SELECT 'customer',c.id,c.name,COALESCE(ci.name,''),ct.label,COALESCE(b.balance_paise,0) FROM customers c JOIN customer_types ct ON ct.code=c.type AND ct.has_ledger=1 LEFT JOIN cities ci ON ci.id=c.city_id LEFT JOIN account_balances b ON b.account_type='customer' AND b.account_id=c.id) ORDER BY name"))));
   app.get('/api/c/distributors/:id/ledger', ...P('view_ledgers'), async (c) => c.json({ entries: await ledgerOf(c.env.DB, +c.req.param('id')) }));
   app.post('/api/c/payments', ADMIN, async (c) => {
     const b = await c.req.json(), db = c.env.DB, did = +b.distributor_id, amount = Math.round(+b.amount_paise), date = b.pay_date || nowIST().date;
