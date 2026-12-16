@@ -1,5 +1,5 @@
 // Phase 4: distributor -> company orders, company approval/edit/dispatch, distributor ledger, payments, notifications.
-import { all, nowIST, amt, sum, inList, bump, audit, notifyStaff, notifyDist, buildLines, unitsFor, ratesOf, salesStatements } from './util.js';
+import { all, nowIST, amt, sum, inList, bump, audit, notifyStaff, notifyDist, buildLines, unitsFor, ratesOf, salesStatements, productsForList } from './util.js';
 
 const money = (p) => '₹' + (p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const OPEN = ['sent', 'accepted'];   // order not yet touched by dispatch
@@ -14,7 +14,7 @@ export function mountCompany(app, { auth }) {
     }
     await next();
   }];
-  const cutoffOf = async (db, did) => { const r = await db.prepare('SELECT am_cutoff,pm_cutoff FROM distributor_cutoffs WHERE distributor_id=?').bind(did).first(); return { AM: r?.am_cutoff || '09:00', PM: r?.pm_cutoff || '16:00' }; };
+  const cutoffOf = async (db, did) => { const r = await db.prepare('SELECT am_cutoff,pm_cutoff FROM distributor_cutoffs WHERE distributor_id=?').bind(did).first(); return { AM: r?.am_cutoff || '12:15', PM: r?.pm_cutoff || '19:30' }; };
   const isOpen = async (db, did, date, session) => { const now = nowIST(), co = (await cutoffOf(db, did))[session]; return { cutoff: co, open: date > now.date || (date === now.date && now.hm < co) }; };
   const sess = (s) => { if (!['AM', 'PM'].includes(s)) throw new Error('Choose AM or PM'); return s; };
   const myOrder = async (c, id) => { const o = await c.env.DB.prepare('SELECT o.*, d.name distributor_name FROM company_orders o JOIN distributors d ON d.id=o.distributor_id WHERE o.id=?').bind(id).first(); if (!o) throw new Error('Order not found'); return o; };
@@ -104,11 +104,9 @@ export function mountCompany(app, { auth }) {
     return c.json({ date, products, distributors: [...dists.values()].sort((x, y) => x.name.localeCompare(y.name)), units: await unitsFor(c.env.DB, products.map((p) => p.product_id)) });
   });
   app.get('/api/c/distributors/:id/products', STAFF, async (c) => {
-    const db = c.env.DB, d = await db.prepare('SELECT price_list_id FROM distributors WHERE id=?').bind(c.req.param('id')).first();
+    const d = await c.env.DB.prepare('SELECT price_list_id FROM distributors WHERE id=?').bind(c.req.param('id')).first();
     if (!d || !d.price_list_id) throw new Error('This distributor has no price list yet');
-    const ps = await all(db.prepare('SELECT p.id product_id,p.name,p.base_unit,g.name group_name,(SELECT updated_at FROM product_photos WHERE product_id=p.id) photo_v,(SELECT rate_paise FROM price_list_items WHERE price_list_id=? AND product_id=p.id AND effective_from<=? ORDER BY effective_from DESC LIMIT 1) rate_paise FROM products p LEFT JOIN product_groups g ON g.id=p.group_id WHERE p.active=1 ORDER BY p.name').bind(d.price_list_id, nowIST().date));
-    const us = await all(db.prepare('SELECT product_id,unit_name,factor FROM product_units'));
-    return c.json(ps.filter((p) => p.rate_paise != null).map((p) => ({ ...p, units: us.filter((u) => u.product_id === p.product_id) })));
+    return c.json(await productsForList(c.env.DB, d.price_list_id, 'distributor', nowIST().date, false));
   });
   app.post('/api/c/orders/:id/accept', ...P('approve_orders'), async (c) => {
     const db = c.env.DB, o = await myOrder(c, c.req.param('id'));
@@ -156,7 +154,7 @@ export function mountCompany(app, { auth }) {
     const done = b.close_short || ap.every((a) => a.qty_base - (got[a.product_id] || 0) < 1e-6), status = done ? 'dispatched' : 'part_dispatched', total = lines.reduce((s, l) => s + l.amount_paise, 0), date = b.dispatch_date || nowIST().date, st = [];
     if (lines.length) st.push(db.prepare('INSERT INTO company_dispatches(order_id,dispatch_date,items_json) VALUES(?,?,?)').bind(o.id, date, JSON.stringify(lines)),
       db.prepare("INSERT INTO ledger_entries(account_type,account_id,entry_date,session,dr_paise,source_type,source_id) VALUES('distributor',?,?,?,?,'company_dispatch',last_insert_rowid())").bind(o.distributor_id, date, o.session, total), bump(db, 'distributor', o.distributor_id, total),
-      notifyDist(db, o.distributor_id, `Dispatched against ${o.session} order #${o.id}: ${money(total)}${done ? ' (order complete)' : ''}`, 'order', o.id), ...(await salesStatements(db, 'company', date, o.session, o.distributor_id, lines)));
+      notifyDist(db, o.distributor_id, `Dispatched against ${o.session} order #${o.id}: ${money(total)}${done ? ' (order complete)' : ''}`, 'order', o.id), ...(await salesStatements(db, 'company', date, o.session, { type: 'distributor', id: o.distributor_id, typeCode: 'distributor' }, lines)));
     st.push(db.prepare('UPDATE company_orders SET status=? WHERE id=?').bind(status, o.id));
     await db.batch(st);
     return c.json({ ok: true, status, total_paise: total });

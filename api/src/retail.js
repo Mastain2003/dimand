@@ -1,7 +1,7 @@
 // Phase 3: retailers, demands (AM/PM), approval, dispatch to retailers, payments, retailer ledgers.
 import { hashPassword, tempPassword } from './auth.js';
 
-import { all as _all, nowIST, amt, sum, inList, bump, audit, buildLines, salesStatements } from './util.js';
+import { all as _all, nowIST, amt, sum, inList, bump, audit, buildLines, salesStatements, visSql } from './util.js';
 const RATE = '(SELECT rate_paise FROM price_list_items WHERE price_list_id=? AND product_id=p.id AND effective_from<=? ORDER BY effective_from DESC LIMIT 1)';
 
 export function mountRetail(app, { auth, all, iter }) {
@@ -12,13 +12,13 @@ export function mountRetail(app, { auth, all, iter }) {
 
   async function cutoffsFor(db, distId, retId) {
     const rows = await all(db.prepare('SELECT retailer_id,am_cutoff,pm_cutoff FROM retailer_cutoffs WHERE distributor_id=? AND (retailer_id IS NULL OR retailer_id=?)').bind(distId, retId));
-    const r = rows.find((x) => x.retailer_id === retId) || rows.find((x) => x.retailer_id === null) || { am_cutoff: '09:00', pm_cutoff: '16:00' };
+    const r = rows.find((x) => x.retailer_id === retId) || rows.find((x) => x.retailer_id === null) || { am_cutoff: '12:15', pm_cutoff: '19:30' };
     return { AM: r.am_cutoff, PM: r.pm_cutoff };
   }
   async function productsFor(db, ret) {
     if (!ret.price_list_id) throw new Error('No price list is assigned to this retailer yet');
-    const t = nowIST().date, mrp = await db.prepare("SELECT id FROM price_lists WHERE type='mrp' AND active=1 ORDER BY id LIMIT 1").first('id');
-    const rows = await all(db.prepare(`SELECT p.id product_id,p.name,p.base_unit,p.group_id,g.name group_name,(SELECT updated_at FROM product_photos WHERE product_id=p.id) photo_v,${RATE} rate_paise,${mrp ? RATE : 'NULL'} mrp_paise FROM products p LEFT JOIN product_groups g ON g.id=p.group_id WHERE p.active=1 ORDER BY p.name`).bind(ret.price_list_id, t, ...(mrp ? [mrp, t] : [])));
+    const t = nowIST().date, vis = visSql('retailer'), mrp = await db.prepare("SELECT id FROM price_lists WHERE type='mrp' AND active=1 ORDER BY id LIMIT 1").first('id');
+    const rows = await all(db.prepare(`SELECT p.id product_id,p.name,p.base_unit,p.group_id,g.name group_name,(SELECT updated_at FROM product_photos WHERE product_id=p.id) photo_v,${RATE} rate_paise,${mrp ? RATE : 'NULL'} mrp_paise FROM products p LEFT JOIN product_groups g ON g.id=p.group_id WHERE p.active=1 AND ${vis.sql} ORDER BY p.name`).bind(ret.price_list_id, t, ...(mrp ? [mrp, t] : []), ...vis.args));
     const us = await all(db.prepare('SELECT product_id,unit_name,factor FROM product_units'));
     return rows.filter((r) => r.rate_paise != null).map((r) => ({ ...r, units: us.filter((u) => u.product_id === r.product_id) }));
   }
@@ -83,7 +83,7 @@ export function mountRetail(app, { auth, all, iter }) {
   app.get('/api/d/cutoffs', D, async (c) => {
     const did = c.get('u').pid, rows = await all(c.env.DB.prepare('SELECT x.retailer_id,x.am_cutoff,x.pm_cutoff,r.shop_name FROM retailer_cutoffs x LEFT JOIN retailers r ON r.id=x.retailer_id WHERE x.distributor_id=?').bind(did));
     const own = await c.env.DB.prepare('SELECT am_cutoff,pm_cutoff FROM distributor_cutoffs WHERE distributor_id=?').bind(did).first();
-    return c.json({ default: rows.find((r) => r.retailer_id === null) || { am_cutoff: '09:00', pm_cutoff: '16:00' }, overrides: rows.filter((r) => r.retailer_id !== null), company_cutoff: own });
+    return c.json({ default: rows.find((r) => r.retailer_id === null) || { am_cutoff: '12:15', pm_cutoff: '19:30' }, overrides: rows.filter((r) => r.retailer_id !== null), company_cutoff: own });
   });
   app.put('/api/d/cutoffs', D, async (c) => {  // {retailer_id|null, am_cutoff, pm_cutoff}
     const b = await c.req.json(), did = c.get('u').pid, db = c.env.DB;
@@ -153,7 +153,7 @@ export function mountRetail(app, { auth, all, iter }) {
     const st = [];
     if (lines.length) st.push(db.prepare('INSERT INTO demand_dispatches(demand_id,dispatch_date,items_json) VALUES(?,?,?)').bind(d.id, date, JSON.stringify(lines)),
       db.prepare("INSERT INTO ledger_entries(account_type,account_id,entry_date,session,dr_paise,source_type,source_id) VALUES('retailer',?,?,?,?,'demand_dispatch',last_insert_rowid())").bind(d.retailer_id, date, d.session, total),
-      bump(db, 'retailer', d.retailer_id, total), ...(await salesStatements(db, 'distributor', date, d.session, d.distributor_id, lines)));
+      bump(db, 'retailer', d.retailer_id, total), ...(await salesStatements(db, 'distributor', date, d.session, { type: 'distributor', id: d.distributor_id, typeCode: 'retailer' }, lines)));
     st.push(db.prepare('UPDATE demands SET status=? WHERE id=?').bind(status, d.id));
     await db.batch(st);
     return c.json({ ok: true, status, total_paise: total });

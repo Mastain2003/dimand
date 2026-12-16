@@ -52,7 +52,7 @@ ok('DCS balance refused with a clear reason',r.d.errors.some(e=>/DCS customers h
 r=await call('GET','/customers?type=institution',null,A);ok('institution balances: Dr 1250050, Cr -800000 paise',r.d.find(c=>c.name=='Railway Hospital').balance_paise==1250050&&r.d.find(c=>c.name=='Jail Ratlam').balance_paise==-800000,r.d.map(c=>[c.name,c.balance_paise]));
 r=await call('GET','/c/ledgers',null,A);ok('distributor opening balance works too',r.d.find(d=>d.name=='Rathore').balance_paise==-300000,r.d);
 // customer types & rules
-r=await call('GET','/customer-types',null,A);ok('5 types with rules',r.d.length==5&&r.d.find(t=>t.code=='institution').has_ledger==1&&r.d.find(t=>t.code=='dcs').has_ledger==0&&r.d.find(t=>t.code=='foc').in_sales==0,r.d);
+r=await call('GET','/customer-types',null,A);ok('6 types with rules',r.d.length==6&&r.d.find(t=>t.code=='institution').has_ledger==1&&r.d.find(t=>t.code=='dcs').has_ledger==0&&r.d.find(t=>t.code=='foc').in_sales==0,r.d);
 r=await call('PUT','/customer-types/distributor',{has_ledger:false},A);ok('distributor rules are fixed',r.s==400,r);
 r=await imp('balances',[{Type:'Direct Retailer',Who:'Hostel Bajna',Amount:900,DrCr:'Dr',Date:'2026-11-28'}]);ok('direct retailer has no ledger by default',r.d.valid==0,r.d);
 await call('PUT','/customer-types/direct_retailer',{has_ledger:true},A);r=await imp('balances',[{Type:'Direct Retailer',Who:'Hostel Bajna',Amount:900,DrCr:'Dr',Date:'2026-11-28'}]);ok('switching the rule on allows a balance',r.d.valid==1,r.d);

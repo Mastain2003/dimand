@@ -20,7 +20,7 @@ export async function distributors(root, ctx) {
   const edit = (d) => formModal('Edit distributor', fields(false), { ...d, active: !!d.active }, async (o) => { await api('/distributors/' + d.id, { method: 'PUT', body: body(o, d) }); toast('Saved'); reload(); });
   const add = () => {
     if (!cities.length) return toast('Add a route and city first (Masters tab)');
-    formModal('Add distributor', fields(true), { am_cutoff: '09:00', pm_cutoff: '16:00' }, async (o) => {
+    formModal('Add distributor', fields(true), { am_cutoff: '12:15', pm_cutoff: '19:30' }, async (o) => {
       if (!o.name || !o.mobile) throw new Error('Name and mobile are required');
       const r = await api('/distributors', { method: 'POST', body: body(o) }); reload(); showSecret(o.name, o.mobile, r.temp_password);
     }, 'Create');

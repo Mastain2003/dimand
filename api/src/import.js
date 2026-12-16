@@ -41,7 +41,7 @@ const KINDS = {
     const db = X.db, pls = new Map((await all(db.prepare('SELECT id,name FROM price_lists'))).map((p) => [lc(p.name), p.id]));
     const names = [...new Set(rows.map((r) => t(get(r, 'product', 'name', 'productname'))).filter(Boolean))];
     const ex = new Map(names.length ? (await all(db.prepare(`SELECT id,name FROM products WHERE name IN (${inList(names)})`).bind(...names))).map((p) => [p.name, p.id]) : []);
-    const KNOWN = ['product', 'name', 'productname', 'group', 'baseunit', 'unit', 'unit2', 'factor2', 'unit3', 'factor3', 'unit4', 'factor4', 'active', 'sno', 'srno', '#'], seen = new Set();
+    const KNOWN = ['product', 'name', 'productname', 'group', 'baseunit', 'unit', 'unit2', 'factor2', 'unit3', 'factor3', 'unit4', 'factor4', 'active', 'countas', 'visibleto', 'sno', 'srno', '#'], seen = new Set();
     rows.forEach((r, i) => {
       const name = t(get(r, 'product', 'name', 'productname')), base = t(get(r, 'baseunit', 'unit')), group = t(get(r, 'group')) || null;
       if (!name) return bad(i, 'Product name is empty'); if (!base) return bad(i, 'Base unit is empty (ltr, kg, nos ...)'); if (seen.has(name)) return bad(i, 'Duplicate product in this chunk'); seen.add(name);
@@ -61,6 +61,14 @@ const KINDS = {
       R.st.push(db.prepare(`DELETE FROM product_units WHERE product_id=${pid[0]}`).bind(...pid[1]));
       for (const [un, f] of [[base, 1], ...units]) R.st.push(db.prepare(`INSERT INTO product_units(product_id,unit_name,factor) VALUES(${pid[0]},?,?)`).bind(...pid[1], un, f));
       for (const [pl, rp] of rates) R.st.push(db.prepare(`INSERT INTO price_list_items(price_list_id,product_id,rate_paise,effective_from) VALUES(?,${pid[0]},?,?) ON CONFLICT(price_list_id,product_id,effective_from) DO UPDATE SET rate_paise=excluded.rate_paise`).bind(pl, ...pid[1], rp, X.today));
+      const ca = t(get(r, 'countas')), vt = t(get(r, 'visibleto'));   // optional columns: CountAs (reports only) and VisibleTo (customer types, comma separated; "All" clears)
+      if (ca) R.st.push(db.prepare('UPDATE products SET count_as=COALESCE((SELECT id FROM products WHERE name=? ORDER BY id DESC LIMIT 1),count_as) WHERE name=?').bind(ca, name));
+      if (vt) {
+        const all_ = lc(vt) === 'all', pick = all_ ? [] : vt.split(/[,;/]/).map((x) => lc(x).replace(/[^a-z]/g, '')).filter(Boolean).map((x) => X.typeMap.get(x));
+        if (pick.some((x) => !x)) return bad(i, `VisibleTo has a type that is not known (use ${[...new Set(X.typeMap.values())].join(', ')} or All)`);
+        const codes = [...new Set(pick)]; R.st.push(db.prepare(`DELETE FROM product_visibility WHERE product_id=${pid[0]}`).bind(...pid[1]));
+        if (codes.length && codes.length < X.typeCount) codes.forEach((code) => R.st.push(db.prepare('INSERT INTO product_visibility(product_id,type_code) SELECT id,? FROM products WHERE name=? ORDER BY id DESC LIMIT 1').bind(code, name)));
+      }
       R.ok++;
     });
   },
@@ -75,12 +83,12 @@ const KINDS = {
       if (plName && !pls.has(lc(plName))) { bad(i, `Price list "${plName}" is not a distributor-type price list`); continue; } if (am === null || pm === null) { bad(i, 'Cutoff times must look like 09:00'); continue; }
       const pl = plName ? pls.get(lc(plName)) : null, u = ex.get(m);
       if (u && u.role !== 'distributor') { bad(i, 'This mobile already belongs to another kind of user'); continue; }
-      if (u) { R.st.push(db.prepare('UPDATE distributors SET name=?,city_id=?,gstin=COALESCE(?,gstin),price_list_id=COALESCE(?,price_list_id) WHERE id=?').bind(name, cities.get(lc(city)), gstin, pl, u.party_id)); if (am || pm) R.st.push(db.prepare('INSERT INTO distributor_cutoffs(distributor_id,am_cutoff,pm_cutoff) VALUES(?,?,?) ON CONFLICT(distributor_id) DO UPDATE SET am_cutoff=COALESCE(?,am_cutoff),pm_cutoff=COALESCE(?,pm_cutoff)').bind(u.party_id, am || '09:00', pm || '16:00', am || null, pm || null)); }
+      if (u) { R.st.push(db.prepare('UPDATE distributors SET name=?,city_id=?,gstin=COALESCE(?,gstin),price_list_id=COALESCE(?,price_list_id) WHERE id=?').bind(name, cities.get(lc(city)), gstin, pl, u.party_id)); if (am || pm) R.st.push(db.prepare('INSERT INTO distributor_cutoffs(distributor_id,am_cutoff,pm_cutoff) VALUES(?,?,?) ON CONFLICT(distributor_id) DO UPDATE SET am_cutoff=COALESCE(?,am_cutoff),pm_cutoff=COALESCE(?,pm_cutoff)').bind(u.party_id, am || '12:15', pm || '19:30', am || null, pm || null)); }
       else {
         const pw = X.dry ? '' : tempPassword(), hash = X.dry ? '' : await hashPassword(pw, 1000);   // temporary password; the user must change it at first login
         R.st.push(db.prepare('INSERT INTO distributors(name,city_id,gstin,price_list_id) VALUES(?,?,?,?)').bind(name, cities.get(lc(city)), gstin, pl),
           db.prepare("INSERT INTO users(mobile,name,role,party_id,password_hash) VALUES(?,?,'distributor',last_insert_rowid(),?)").bind(m, name, hash),
-          db.prepare('INSERT INTO distributor_cutoffs(distributor_id,am_cutoff,pm_cutoff) VALUES((SELECT party_id FROM users WHERE mobile=?),?,?)').bind(m, am || '09:00', pm || '16:00'));
+          db.prepare('INSERT INTO distributor_cutoffs(distributor_id,am_cutoff,pm_cutoff) VALUES((SELECT party_id FROM users WHERE mobile=?),?,?)').bind(m, am || '12:15', pm || '19:30'));
         R.creds.push({ role: 'distributor', name, mobile: m, password: pw });
       }
       R.ok++;
@@ -156,7 +164,8 @@ export function mountImport(app, { auth }) {
   app.post('/api/admin/import', auth('admin'), async (c) => {
     const b = await c.req.json(), h = KINDS[b.kind], rows = Array.isArray(b.rows) ? b.rows : [];
     if (!h) throw new Error('Unknown sheet type'); if (rows.length > 60) throw new Error('Send at most 60 rows at a time');
-    const R = { st: [], errors: [], creds: [], ok: 0, warn: new Set() }, off = +b.offset || 0, X = { db: c.env.DB, dry: !!b.dry_run, today: nowIST().date };
+    const R = { st: [], errors: [], creds: [], ok: 0, warn: new Set() }, off = +b.offset || 0, X = { db: c.env.DB, dry: !!b.dry_run, today: nowIST().date, typeMap: new Map(), typeCount: 0 };
+    if (b.kind === 'products') { const ts = await all(c.env.DB.prepare('SELECT code,label FROM customer_types')); X.typeCount = ts.length; ts.forEach((x) => { X.typeMap.set(x.code.replace(/[^a-z]/g, ''), x.code); X.typeMap.set(x.label.toLowerCase().replace(/[^a-z]/g, ''), x.code); }); X.typeMap.set('retailer', 'retailer'); X.typeMap.set('directretailer', 'direct_retailer'); }
     await h(rows, X, (i, message) => R.errors.push({ row: off + i + 2, message }), R);   // row numbers match the Excel row (row 1 = header)
     if (!X.dry && R.st.length) await c.env.DB.batch(R.st);
     return c.json({ kind: b.kind, total: rows.length, valid: R.ok, errors: R.errors, warnings: [...R.warn], credentials: X.dry ? [] : R.creds, dry_run: X.dry });

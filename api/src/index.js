@@ -150,11 +150,20 @@ async function saveProduct(c, id) {
   const eff = b.effective_from || todayIST();
   for (const r of b.rates || []) st.push(db.prepare('INSERT INTO price_list_items(price_list_id,product_id,rate_paise,effective_from) VALUES(?,?,?,?) ON CONFLICT(price_list_id,product_id,effective_from) DO UPDATE SET rate_paise=excluded.rate_paise').bind(r.price_list_id, id, Math.round(r.rate_paise), eff));
   if (st.length) await db.batch(st);
+  const extra = [];   // "count as" (reports only) and which customer types may see the product
+  if (b.count_as !== undefined) extra.push(db.prepare('UPDATE products SET count_as=? WHERE id=?').bind(b.count_as && +b.count_as !== id ? +b.count_as : null, id));
+  if (Array.isArray(b.visible_types)) {
+    const codes = (await all(db.prepare('SELECT code FROM customer_types'))).map((r) => r.code), pick = b.visible_types.filter((x) => codes.includes(x));
+    extra.push(db.prepare('DELETE FROM product_visibility WHERE product_id=?').bind(id));
+    if (pick.length && pick.length < codes.length) pick.forEach((code) => extra.push(db.prepare('INSERT INTO product_visibility(product_id,type_code) VALUES(?,?)').bind(id, code)));
+  }
+  if (extra.length) await db.batch(extra);
   return c.json({ id });
 }
 app.get('/api/products', STAFF, async (c) => {
   const db = c.env.DB, ps = await all(db.prepare('SELECT p.*, (SELECT updated_at FROM product_photos WHERE product_id=p.id) photo_v FROM products p ORDER BY p.name')), us = await all(db.prepare('SELECT * FROM product_units'));
-  return c.json(ps.map((p) => ({ ...p, units: us.filter((u) => u.product_id === p.id) })));
+  const vis = await all(db.prepare('SELECT product_id,type_code FROM product_visibility'));
+  return c.json(ps.map((p) => { const v = vis.filter((x) => x.product_id === p.id).map((x) => x.type_code); return { ...p, units: us.filter((u) => u.product_id === p.id), visible_types: v.length ? v : null }; }));   // null = everybody can see it
 });
 app.post('/api/products', ADMIN, (c) => saveProduct(c, null));
 app.put('/api/products/:id', ADMIN, (c) => saveProduct(c, +c.req.param('id')));
@@ -166,6 +175,14 @@ app.get('/api/products/:id/rates', STAFF, async (c) => {
     WHERE l.active=1 ORDER BY l.type,l.name`).bind(id, t)));
 });
 
+
+// "Plain X" counts as "Map X" in reports (comparison only). Safe to run again.
+app.post('/api/admin/link-plain-map', ADMIN, async (c) => {
+  const ps = await all(c.env.DB.prepare('SELECT id,name FROM products')), nk = (n) => n.toLowerCase().replace(/[^a-z0-9]/g, ''), by = new Map(ps.map((p) => [nk(p.name), p.id])), linked = [], unmatched = [], st = [];
+  for (const p of ps) { const m = /^plain\s+(.*)$/i.exec(p.name.trim()); if (!m) continue; const t = by.get(nk('Map ' + m[1])); if (t && t !== p.id) { linked.push({ from: p.name, to: ps.find((x) => x.id === t).name }); st.push(c.env.DB.prepare('UPDATE products SET count_as=? WHERE id=?').bind(t, p.id)); } else unmatched.push(p.name); }
+  if (st.length) await c.env.DB.batch(st);
+  return c.json({ linked, unmatched });
+});
 
 // ---------- product photos ----------
 // Photos are public images (no login needed, so <img> tags work). The URL carries ?v=<version> so a new photo shows at once; browsers keep each version for a week.
@@ -219,7 +236,7 @@ app.post('/api/distributors', ADMIN, async (c) => {
   try {
     await db.batch([
       db.prepare("INSERT INTO users(mobile,name,role,party_id,password_hash) VALUES(?,?,'distributor',?,?)").bind(b.mobile, b.name, id, await hashPassword(tmp, iter(c))),
-      db.prepare('INSERT INTO distributor_cutoffs(distributor_id,am_cutoff,pm_cutoff) VALUES(?,?,?)').bind(id, b.am_cutoff || '09:00', b.pm_cutoff || '16:00'),
+      db.prepare('INSERT INTO distributor_cutoffs(distributor_id,am_cutoff,pm_cutoff) VALUES(?,?,?)').bind(id, b.am_cutoff || '12:15', b.pm_cutoff || '19:30'),
     ]);
   } catch (e) { await db.prepare('DELETE FROM distributors WHERE id=?').bind(id).run(); throw e; } // e.g. mobile already used
   return c.json({ id, temp_password: tmp });

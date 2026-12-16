@@ -80,3 +80,10 @@ Browser tests (`tools/ui_test3.py`, `ui_test4.py`, `ui_test5.py`, Python + Playw
 - **Import** (Settings > Import from Excel) now also reads: Routes (optional Open column), a **Customers** sheet, institution opening balances (Type = Institution, Who = exact name), PM cutoffs typed before noon (07:30 is read as 19:30), blank or zero opening balances (skipped), and it skips Super Stockist lists/columns. Re-importing updates by name or mobile. Order: Routes, Cities, PriceLists, Products, Distributors, Retailers, Customers, OpeningBalances. A separate file that has only a Customers sheet works too; import it before the OpeningBalances.
 - Migration `0005_customers.sql` also rebuilds the ledger, balance and payment tables so they can belong to a customer (existing rows are copied unchanged).
 - Tests: `tools/api_test7.mjs`, `tools/ui_test8_customers.py` (imports a real filled workbook converted to JSON through the screen).
+
+## Stage A (Parts 2-4 foundation)
+- Migration `0006_parts_2_3_4.sql`: one sales table (`sales_fact`, daily + monthly) for old history and live dispatches, tables for customer orders, distributor own demand, product visibility, count-as, report sets, saved reports, name aliases and schemes. Existing sales numbers are copied across.
+- Products: **Who can see and order it** (per customer type), **Count as** (reports only) and **Link Plain → Map**. Import columns `VisibleTo` and `CountAs`.
+- Default order cutoffs are now AM 12:15 and PM 19:30.
+- Reports run on the new table: dashboard overview plus the report-builder API (`/api/c/reports/pivot`: amount, nos, litre, kg; compare with last year, last month, the period before or other dates; per-day averages; group by product, group, customer, type, city, route, day, month, year, AM/PM; customer/city/product sets; saved reports) and the slow-mover alert. Screens for the builder come in a later stage.
+- Tests: `tools/api_test8a.mjs`.

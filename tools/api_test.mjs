@@ -16,7 +16,7 @@ r=await call('GET','/d/retailers',null,Dt);ok('only 1 retailer listed',r.d.lengt
 r=await call('POST','/auth/login',{mobile:'9222222222',password:'ret123'});const Rt=r.d.token;ok('retailer login',!!Rt,r);
 r=await call('GET','/r/products',null,Rt);ok('retailer sees 2 products w/ MRP, Ghee hidden',r.d.length==2&&r.d[0].mrp_paise!==undefined&&!r.d.find(p=>p.name=='Ghee'),r.d);
 const milk=r.d.find(p=>p.name=='Milk');ok('milk rate+mrp',milk.rate_paise==5200&&milk.mrp_paise==5600,milk);
-r=await call('GET','/r/info',null,Rt);ok('info',r.d.cutoffs.AM=='09:00'&&r.d.distributor_name=='Sharma',r.d);
+r=await call('GET','/r/info',null,Rt);ok('info',r.d.cutoffs.AM=='12:15'&&r.d.distributor_name=='Sharma',r.d);
 // cutoff: set both cutoffs to 00:00 -> today closed, tomorrow ok
 r=await call('PUT','/d/cutoffs',{retailer_id:null,am_cutoff:'00:00',pm_cutoff:'00:00'},Dt);ok('set cutoffs',r.s==200,r);
 r=await call('POST','/r/demands',{session:'AM',items:[{product_id:milk.product_id,unit:'crate',qty:2}]},Rt);ok('cutoff blocks today',r.s==400&&/cutoff/.test(r.d.error),r);

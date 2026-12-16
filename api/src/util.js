@@ -47,15 +47,31 @@ export const perm = (auth, name) => [auth('admin', 'assistant'), async (c, next)
   await next();
 }];
 
-// ---- sales rollups, updated incrementally at every dispatch so dashboards never scan raw orders ----
-// level 'company' = company -> distributor, 'distributor' = distributor -> retailers. lines: [{product_id, qty_base, amount_paise}]
-const UPS_D = 'INSERT INTO sales_daily(sale_date,session,level,route_id,city_id,distributor_id,group_id,product_id,qty_base,amount_paise) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(sale_date,session,level,distributor_id,product_id) DO UPDATE SET qty_base=qty_base+excluded.qty_base, amount_paise=amount_paise+excluded.amount_paise';
-const UPS_M = 'INSERT INTO sales_monthly(month,session,level,route_id,city_id,distributor_id,group_id,product_id,qty_base,amount_paise,active_days) VALUES(?,?,?,?,?,?,?,?,?,?,0) ON CONFLICT(month,session,level,distributor_id,product_id) DO UPDATE SET qty_base=qty_base+excluded.qty_base, amount_paise=amount_paise+excluded.amount_paise';
-export async function salesStatements(db, level, date, session, distId, lines) {
+// ---- sales facts, updated incrementally at every dispatch so dashboards never scan raw orders ----
+// level 'company' = company -> buyer (distributor or customer);  level 'distributor' = distributor -> its retailers.
+// party = {type:'distributor'|'customer', id, typeCode}; lines: [{product_id, qty_base, amount_paise}]
+const UPS_F = 'INSERT INTO sales_fact(sale_date,level,party_type,party_id,type_code,city_id,route_id,product_id,group_id,session,src,qty_base,amount_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(sale_date,level,party_type,party_id,product_id,session) DO UPDATE SET qty_base=qty_base+excluded.qty_base, amount_paise=amount_paise+excluded.amount_paise';
+const UPS_M = 'INSERT INTO sales_fact_m(month,level,party_type,party_id,type_code,city_id,route_id,product_id,group_id,session,qty_base,amount_paise) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(month,level,party_type,party_id,product_id,session) DO UPDATE SET qty_base=qty_base+excluded.qty_base, amount_paise=amount_paise+excluded.amount_paise';
+export async function partyPlace(db, type, id) {   // city and route of a distributor or a customer
+  const r = type === 'customer' ? await db.prepare('SELECT type,city_id,route_id FROM customers WHERE id=?').bind(id).first() : await db.prepare('SELECT d.city_id, c.route_id FROM distributors d JOIN cities c ON c.id=d.city_id WHERE d.id=?').bind(id).first();
+  return { city: r?.city_id ?? null, route: r?.route_id ?? null, customerType: r?.type };
+}
+export async function salesStatements(db, level, date, session, party, lines, src = 'live') {
   if (!lines.length) return [];
-  const g = await db.prepare('SELECT d.city_id, c.route_id FROM distributors d JOIN cities c ON c.id=d.city_id WHERE d.id=?').bind(distId).first();
-  const ids = [...new Set(lines.map((l) => l.product_id))];
-  const gm = new Map((await all(db.prepare(`SELECT id,group_id FROM products WHERE id IN (${inList(ids)})`).bind(...ids))).map((p) => [p.id, p.group_id]));
-  return lines.flatMap((l) => [db.prepare(UPS_D).bind(date, session, level, g.route_id, g.city_id, distId, gm.get(l.product_id) ?? null, l.product_id, l.qty_base, l.amount_paise),
-    db.prepare(UPS_M).bind(date.slice(0, 7), session, level, g.route_id, g.city_id, distId, gm.get(l.product_id) ?? null, l.product_id, l.qty_base, l.amount_paise)]);
+  const g = await partyPlace(db, party.type, party.id), ids = [...new Set(lines.map((l) => l.product_id))];
+  const gm = new Map((await all(db.prepare(`SELECT id,group_id FROM products WHERE id IN (${inList(ids)})`).bind(...ids))).map((p) => [p.id, p.group_id])), tc = party.typeCode || g.customerType || 'distributor';
+  return lines.flatMap((l) => [db.prepare(UPS_F).bind(date, level, party.type, party.id, tc, g.city, g.route, l.product_id, gm.get(l.product_id) ?? null, session || '', src, l.qty_base, l.amount_paise),
+    db.prepare(UPS_M).bind(date.slice(0, 7), level, party.type, party.id, tc, g.city, g.route, l.product_id, gm.get(l.product_id) ?? null, session || '', l.qty_base, l.amount_paise)]);
+}
+// Which customer types may see a product: no rows in product_visibility = everybody. Returns an SQL condition for alias p and its bind values.
+export const visSql = (code) => ({ sql: "(NOT EXISTS (SELECT 1 FROM product_visibility v WHERE v.product_id=p.id) OR EXISTS (SELECT 1 FROM product_visibility v WHERE v.product_id=p.id AND v.type_code=?))", args: [code] });
+
+// Active products a customer type may see, with the rate from one price list (and the MRP), units and photo version.
+export async function productsForList(db, listId, typeCode, date, withMrp = true) {
+  if (!listId) throw new Error('No price list is assigned yet');
+  const mrp = withMrp ? await db.prepare("SELECT id FROM price_lists WHERE type='mrp' AND active=1 ORDER BY id LIMIT 1").first('id') : null, vis = visSql(typeCode);
+  const R = '(SELECT rate_paise FROM price_list_items WHERE price_list_id=? AND product_id=p.id AND effective_from<=? ORDER BY effective_from DESC LIMIT 1)';
+  const rows = await all(db.prepare(`SELECT p.id product_id,p.name,p.base_unit,p.group_id,g.name group_name,(SELECT updated_at FROM product_photos WHERE product_id=p.id) photo_v,${R} rate_paise,${mrp ? R : 'NULL'} mrp_paise FROM products p LEFT JOIN product_groups g ON g.id=p.group_id WHERE p.active=1 AND ${vis.sql} ORDER BY p.name`).bind(listId, date, ...(mrp ? [mrp, date] : []), ...vis.args));
+  const us = await all(db.prepare('SELECT product_id,unit_name,factor FROM product_units'));
+  return rows.filter((r) => r.rate_paise != null).map((r) => ({ ...r, units: us.filter((u) => u.product_id === r.product_id) }));
 }
