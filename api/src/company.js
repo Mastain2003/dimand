@@ -42,12 +42,13 @@ export function mountCompany(app, { auth }) {
     const db = c.env.DB, did = c.get('u').pid, now = nowIST();
     const dist = await db.prepare('SELECT * FROM distributors WHERE id=?').bind(did).first();
     const dems = await all(db.prepare("SELECT d.id,d.approved_json,r.shop_name FROM demands d JOIN retailers r ON r.id=d.retailer_id WHERE d.distributor_id=? AND d.demand_date=? AND d.session=? AND d.status='approved' AND d.company_order_id IS NULL ORDER BY r.shop_name").bind(did, date, session));
-    const agg = new Map();
-    dems.forEach((d) => JSON.parse(d.approved_json).forEach((l) => { const a = agg.get(l.product_id) || { product_id: l.product_id, name: l.name, base_unit: l.base_unit, qty: 0 }; a.qty += l.qty_base; agg.set(l.product_id, a); }));
+    const own = await all(db.prepare('SELECT id,items_json FROM distributor_own_lines WHERE distributor_id=? AND demand_date=? AND session=? AND company_order_id IS NULL ORDER BY id').bind(did, date, session));   // the distributor's own demand
+    const agg = new Map(), addLines = (lines) => lines.forEach((l) => { const a = agg.get(l.product_id) || { product_id: l.product_id, name: l.name, base_unit: l.base_unit, qty: 0 }; a.qty += l.qty_base; agg.set(l.product_id, a); });
+    dems.forEach((d) => addLines(JSON.parse(d.approved_json))); own.forEach((o) => addLines(JSON.parse(o.items_json)));
     const rates = await ratesOf(db, dist.price_list_id, [...agg.keys()], now.date), missing = [];
     const items = [...agg.values()].map((a) => { if (!rates.has(a.product_id)) missing.push(a.name); const q = +a.qty.toFixed(4); return { product_id: a.product_id, name: a.name, base_unit: a.base_unit, unit: a.base_unit, qty: q, qty_base: q, rate_paise: rates.get(a.product_id) ?? 0 }; });
     const existing = await all(db.prepare("SELECT id,status FROM company_orders WHERE distributor_id=? AND order_date=? AND session=? AND status NOT IN ('cancelled','rejected')").bind(did, date, session));
-    return { date, session, ...(await isOpen(db, did, date, session)), is_supplementary: existing.length > 0, existing, demands: dems.map((d) => ({ id: d.id, shop_name: d.shop_name })), items, units: await unitsFor(db, items.map((i) => i.product_id)), missing, total_paise: sum(items) };
+    return { date, session, ...(await isOpen(db, did, date, session)), is_supplementary: existing.length > 0, existing, demands: dems.map((d) => ({ id: d.id, shop_name: d.shop_name })), own: own.map((o) => ({ id: o.id, items: JSON.parse(o.items_json) })), items, units: await unitsFor(db, items.map((i) => i.product_id)), missing, total_paise: sum(items) };
   }
 
   // ======== distributor side ========
@@ -55,14 +56,27 @@ export function mountCompany(app, { auth }) {
   app.post('/api/d/company-orders', D, async (c) => {
     const b = await c.req.json(), db = c.env.DB, did = c.get('u').pid, p = await preview(c, b.date || nowIST().date, sess(b.session));
     if (!p.open) throw new Error(`${p.session} cutoff (${p.cutoff}) has passed. Please ask the company to add this order.`);
-    if (!p.items.length) throw new Error('No approved retailer demands are waiting for this session');
+    if (!p.items.length) throw new Error('No approved retailer demands or own demand are waiting for this session');
     if (p.missing.length) throw new Error('The company has not set a price for: ' + p.missing.join(', '));
     const id = (await db.prepare("INSERT INTO company_orders(distributor_id,order_date,session,status,is_supplementary,items_json) VALUES(?,?,?,'sent',?,?)").bind(did, p.date, p.session, p.is_supplementary ? 1 : 0, JSON.stringify(p.items)).run()).meta.last_row_id;
     const dn = (await db.prepare('SELECT name FROM distributors WHERE id=?').bind(did).first('name')), ids = p.demands.map((d) => d.id);
-    await db.batch([db.prepare(`UPDATE demands SET company_order_id=? WHERE id IN (${inList(ids)}) AND company_order_id IS NULL AND status='approved'`).bind(id, ...ids),
+    const oids = p.own.map((o) => o.id);
+    await db.batch([db.prepare(`UPDATE demands SET company_order_id=? WHERE id IN (${inList(ids)}) AND company_order_id IS NULL AND status='approved'`).bind(id, ...ids), db.prepare(`UPDATE distributor_own_lines SET company_order_id=? WHERE id IN (${inList(oids)}) AND company_order_id IS NULL`).bind(id, ...oids),
       notifyStaff(db, `${dn} sent ${p.session} ${p.is_supplementary ? 'supplementary ' : ''}order #${id} (${money(p.total_paise)})`, 'order', id)]);
     return c.json({ id, total_paise: p.total_paise });
   });
+  // The distributor's own demand (own stock / own shop): priced at the distributor's company rates, sent together with the retailer demands
+  app.get('/api/d/own-products', D, async (c) => { const d = await c.env.DB.prepare('SELECT price_list_id FROM distributors WHERE id=?').bind(c.get('u').pid).first(); return c.json(await productsForList(c.env.DB, d?.price_list_id, 'distributor', nowIST().date, false)); });
+  app.post('/api/d/own-demands', D, async (c) => {
+    const b = await c.req.json(), db = c.env.DB, did = c.get('u').pid, now = nowIST(), session = sess(b.session), date = b.date || now.date;
+    if (![now.date, now.tomorrow].includes(date)) throw new Error('The date must be today or tomorrow');
+    const d = await db.prepare('SELECT price_list_id FROM distributors WHERE id=?').bind(did).first(), pm = new Map((await productsForList(db, d?.price_list_id, 'distributor', now.date, false)).map((p) => [p.product_id, p]));
+    const lines = await buildLines(db, b.items, (p) => pm.get(p.id)?.rate_paise);
+    const r = await db.prepare('INSERT INTO distributor_own_lines(distributor_id,demand_date,session,items_json) VALUES(?,?,?,?)').bind(did, date, session, JSON.stringify(lines)).run();
+    return c.json({ id: r.meta.last_row_id, total_paise: sum(lines) });
+  });
+  app.get('/api/d/own-demands', D, async (c) => { const q = c.req.query(); return c.json((await all(c.env.DB.prepare('SELECT id,demand_date,session,items_json FROM distributor_own_lines WHERE distributor_id=? AND demand_date=? AND session=? AND company_order_id IS NULL ORDER BY id').bind(c.get('u').pid, q.date || nowIST().date, sess(q.session)))).map((o) => ({ id: o.id, demand_date: o.demand_date, session: o.session, items: JSON.parse(o.items_json), total_paise: sum(JSON.parse(o.items_json)) }))); });
+  app.delete('/api/d/own-demands/:id', D, async (c) => { const r = await c.env.DB.prepare('DELETE FROM distributor_own_lines WHERE id=? AND distributor_id=? AND company_order_id IS NULL').bind(c.req.param('id'), c.get('u').pid).run(); if (!r.meta.changes) throw new Error('Only demand that has not been sent can be removed'); return c.json({ ok: true }); });
   app.get('/api/d/company-orders', D, async (c) => {
     const since = new Date(Date.now() - 45 * 864e5).toISOString().slice(0, 10);
     return c.json(await decorate(c.env.DB, await all(c.env.DB.prepare('SELECT o.*, d.name distributor_name FROM company_orders o JOIN distributors d ON d.id=o.distributor_id WHERE o.distributor_id=? AND o.order_date>=? ORDER BY o.id DESC LIMIT 80').bind(c.get('u').pid, since))));
