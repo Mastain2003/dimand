@@ -13,20 +13,23 @@ export const rs = (p) => (p == null ? '' : (p / 100).toFixed(2).replace(/\.00$/,
 export const paise = (s) => (String(s).trim() === '' || isNaN(+s) ? null : Math.round(parseFloat(s) * 100));
 export function toast(msg) { const t = h('div', { class: 'toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 2600); }
 // Panels (bottom sheets). They do NOT close when you tap outside. They close with the X button, Cancel, the device Back button, or when the action finishes.
-const stack = []; let ignorePop = 0;
-window.addEventListener('popstate', () => { if (ignorePop > 0) { ignorePop--; return; } const top = stack[stack.length - 1]; if (top) top(true); });
+// While any panel is open the browser history holds ONE extra entry, so the Back button closes the top panel instead of leaving the screen.
+// The entry is added/removed after the current action settles, so panels that open and close in quick succession cannot upset the history.
+const stack = []; let hasEntry = false, ignorePop = 0, syncQueued = false;
+const syncHistory = () => {
+  if (syncQueued) return; syncQueued = true;
+  setTimeout(() => { syncQueued = false;
+    if (stack.length && !hasEntry) { history.pushState({ panel: 1 }, ''); hasEntry = true; }
+    else if (!stack.length && hasEntry) { hasEntry = false; ignorePop++; history.back(); } }, 0);
+};
+window.addEventListener('popstate', () => { if (ignorePop > 0) { ignorePop--; return; } hasEntry = false; const top = stack[stack.length - 1]; if (top) top(); syncHistory(); });
 export function modal(title, content, actions = [], opts = {}) {
   const ov = h('div', { class: 'ov' });
   let closed = false;
-  const close = (fromBack) => {
-    if (closed) return; closed = true; ov.remove();
-    const i = stack.indexOf(close); if (i >= 0) stack.splice(i, 1);
-    if (fromBack !== true) { ignorePop++; history.back(); }   // remove the history entry this panel added
-  };
+  const close = () => { if (closed) return; closed = true; ov.remove(); const i = stack.indexOf(close); if (i >= 0) stack.splice(i, 1); syncHistory(); };
   ov.append(h('div', { class: 'sheet' + (opts.tall ? ' tall' : '') }, h('div', { class: 'row' }, h('h2', {}, title), h('button', { class: 'x', 'aria-label': 'Close', onclick: () => close() }, '✕')), content,
     actions.length ? h('div', { class: 'btns' }, actions.map((a) => h('button', { class: 'btn ' + (a.cls || ''), onclick: () => a.run(close) }, a.label))) : null));
-  document.body.append(ov);
-  history.pushState({ panel: 1 }, ''); stack.push(close);
+  document.body.append(ov); stack.push(close); syncHistory();
   return { close };
 }
 export function formModal(title, fields, init, onSave, saveLabel = 'Save') {

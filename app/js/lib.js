@@ -7,7 +7,7 @@ export const dshort = (d) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN
 export const lineAmt = (l) => Math.round(l.qty_base * l.rate_paise);
 export const total = (lines) => (lines || []).reduce((s, l) => s + lineAmt(l), 0);
 export const balText = (p) => (p > 0 ? `${money(p)} due` : p < 0 ? `${money(-p)} advance` : '₹0');
-export const STATUS = { submitted: 'Waiting', approved: 'Approved', part_dispatched: 'Part dispatched', dispatched: 'Dispatched', rejected: 'Rejected', cancelled: 'Cancelled' };
+export const STATUS = { open: 'Open', submitted: 'Waiting', approved: 'Approved', part_dispatched: 'Part dispatched', dispatched: 'Dispatched', rejected: 'Rejected', cancelled: 'Cancelled' };
 export const statusTag = (s) => h('span', { class: 'tag ' + (['rejected', 'cancelled'].includes(s) ? 'off' : '') }, STATUS[s] || s);
 export const itemsText = (lines) => lines.map((l) => `${l.name} ${l.qty} ${l.unit}`).join(', ');
 // Greedy conversion of base-unit quantity into units, e.g. 30 ltr -> "2 crate + 6 ltr"
@@ -16,7 +16,7 @@ export function qtyText(units, base, q) {
   if (q > 1e-9) out.push(`${+q.toFixed(2)} ${base}`); return out.join(' + ') || '0';
 }
 export function ledgerTable(entries, onReverse) {
-  const detail = (e) => e.source_type === 'demand_dispatch' ? `Dispatch · demand #${e.demand_id}${e.session ? ' ' + e.session : ''}` : e.source_type === 'company_dispatch' ? `Dispatch · order #${e.order_id}${e.session ? ' ' + e.session : ''}` : e.source_type === 'opening' ? 'Opening balance' : e.source_type === 'reversal' ? 'Payment reversed' : `Payment${e.mode ? ' · ' + e.mode : ''}${e.note ? ' · ' + e.note : ''}`;
+  const detail = (e) => e.source_type === 'demand_dispatch' ? `Dispatch · demand #${e.demand_id}${e.session ? ' ' + e.session : ''}` : e.source_type === 'company_dispatch' ? `Dispatch · order #${e.order_id}${e.session ? ' ' + e.session : ''}` : e.source_type === 'opening' ? 'Opening balance' : e.source_type === 'customer_dispatch' ? `Dispatch · order #${e.order_id}${e.session ? ' ' + e.session : ''}` : e.source_type === 'scheme_credit' ? `Scheme credit${e.lnote ? ' · ' + e.lnote : ''}` : e.source_type === 'scheme_debit' ? `Scheme debit${e.lnote ? ' · ' + e.lnote : ''}` : e.source_type === 'reversal' ? 'Payment reversed' : `Payment${e.mode ? ' · ' + e.mode : ''}${e.note ? ' · ' + e.note : ''}`;
   if (!entries.length) return h('p', { class: 'mu' }, 'No entries yet.');
   return h('div', { style: 'overflow-x:auto' }, h('table', { class: 'led' }, h('tr', {}, ['Date', 'Detail', 'Dispatch', 'Paid', 'Balance'].map((x) => h('th', {}, x))),
     [...entries].reverse().map((e) => h('tr', {}, h('td', {}, dshort(e.entry_date)), h('td', { style: 'text-align:left;white-space:normal' }, detail(e), onReverse && e.source_type === 'payment' && !e.reversed && h('button', { class: 'x', style: 'font-size:12px', onclick: () => onReverse(e) }, 'reverse'), e.reversed && source(e)),
