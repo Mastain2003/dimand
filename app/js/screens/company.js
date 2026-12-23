@@ -7,12 +7,13 @@ import { priceLists } from './prices.js';
 import { masters } from './masters.js';
 import { distributors } from './dist.js';
 import { customers } from './customers.js';
+import { customerOrders } from './corders.js';
 
 const F = { status: 'new', session: '', date: istToday(), oq: '' };
 const SQ = { new: 'sent', open: 'accepted,part_dispatched', done: 'dispatched,rejected,cancelled' };
 const MODES = ['Cash', 'UPI', 'Cheque', 'Bank transfer'].map((m) => ({ v: m, l: m }));
 
-export async function orders(root, ctx) {
+async function distOrders(root, ctx) {
   loading(root);
   const q = new URLSearchParams({ status: SQ[F.status] }); if (F.session) q.set('session', F.session); if (F.date) q.set('date', F.date);
   const sq = new URLSearchParams(); if (F.date) sq.set('date', F.date); if (F.session) sq.set('session', F.session);
@@ -58,20 +59,20 @@ export async function ledgers(root, ctx) {
   if (cur) return ledgerDetail(root, ctx);
   loading(root);
   let ls; try { ls = await api('/c/ledgers'); } catch (e) { return fail(root, e); }
-  const t = ls.reduce((s, l) => s + l.balance_paise, 0);
-  const list = h('div'), draw = (q) => list.replaceChildren(...(ls.filter((l) => `${l.name} ${l.city_name}`.toLowerCase().includes(q)).map((l) => h('div', { class: 'card row', onclick: () => { cur = l; ledgers(root, ctx); } }, h('div', {}, h('b', {}, l.name), h('div', { class: 'mu' }, l.city_name)), h('b', { class: l.balance_paise > 0 ? 'err' : '' }, balText(l.balance_paise)))).concat(ls.some((l) => `${l.name} ${l.city_name}`.toLowerCase().includes(q)) ? [] : [h('p', { class: 'mu' }, 'No customer matches your search.')])));
-  put(root, h('h2', {}, 'Ledgers'), h('div', { class: 'card row' }, h('span', {}, 'Total receivable'), h('b', {}, money(t))),
-    h('input', { type: 'search', placeholder: 'Search customer or city', oninput: (e) => draw(e.target.value.toLowerCase()) }), h('div', { style: 'height:8px' }), list);
+  const t = ls.reduce((s, l) => s + l.balance_paise, 0), hay = (l) => `${l.name} ${l.city_name} ${l.type_label}`.toLowerCase();
+  const list = h('div'), draw = (q) => { const v = ls.filter((l) => hay(l).includes(q)); list.replaceChildren(...(v.length ? v.map((l) => h('div', { class: 'card row', onclick: () => { cur = l; ledgers(root, ctx); } }, h('div', {}, h('b', {}, l.name), h('div', { class: 'mu' }, `${l.type_label}${l.city_name ? ' · ' + l.city_name : ''}`)), h('b', { class: l.balance_paise > 0 ? 'err' : '' }, balText(l.balance_paise)))) : [h('p', { class: 'mu' }, 'No customer matches your search.')])); };
+  put(root, h('h2', {}, 'Ledgers'), h('div', { class: 'card row' }, h('span', {}, 'Total receivable'), h('b', {}, money(t))), h('input', { type: 'search', placeholder: 'Search customer, city or type', oninput: (e) => draw(e.target.value.toLowerCase()) }), h('div', { style: 'height:8px' }), list);
   draw('');
 }
 async function ledgerDetail(root, ctx) {
   loading(root);
-  let L, perms; try { [L, perms] = await Promise.all([api(`/c/distributors/${cur.id}/ledger`), api('/c/perms')]); } catch (e) { cur = null; return fail(root, e); }
+  const isC = cur.kind === 'customer', base = isC ? `/c/customers/${cur.id}/ledger` : `/c/distributors/${cur.id}/ledger`;
+  let L, perms; try { [L, perms] = await Promise.all([api(base), api('/c/perms')]); } catch (e) { cur = null; return fail(root, e); }
   const again = () => ledgerDetail(root, ctx), bal = L.entries.length ? L.entries[L.entries.length - 1].balance_paise : 0;
-  const pay = () => formModal('Payment from distributor', [{ k: 'amount', label: 'Amount (₹)', type: 'number' }, { k: 'mode', label: 'Mode', type: 'select', options: MODES }, { k: 'date', label: 'Date', type: 'date' }, { k: 'note', label: 'Note (optional)' }], { date: istToday() },
-    async (o) => { const p = paise(o.amount); if (!p || p <= 0) throw new Error('Enter an amount'); await api('/c/payments', { method: 'POST', body: { distributor_id: cur.id, amount_paise: p, mode: o.mode, pay_date: o.date, note: o.note } }); toast('Payment saved'); again(); });
-  const reverse = (e) => formModal('Reverse payment', [{ k: 'reason', label: `Reverse ${money(e.cr_paise)} paid on ${dshort(e.entry_date)}? Reason:` }], {}, async (o) => { await api(`/c/payments/${e.pay_id}/reverse`, { method: 'POST', body: { reason: o.reason } }); toast('Reversed'); again(); }, 'Reverse');
-  put(root, h('button', { class: 'btn sm ghost', onclick: () => { cur = null; ledgers(root, ctx); } }, '← All distributors'), h('h2', {}, cur.name), h('div', { class: 'card row' }, h('span', {}, 'Balance'), h('b', { style: 'font-size:20px' }, balText(bal))),
+  const pay = () => formModal('Payment received', [{ k: 'amount', label: 'Amount (₹)', type: 'number' }, { k: 'mode', label: 'Mode', type: 'select', options: MODES }, { k: 'date', label: 'Date', type: 'date' }, { k: 'note', label: 'Note (optional)' }], { date: istToday() },
+    async (o) => { const p = paise(o.amount); if (!p || p <= 0) throw new Error('Enter an amount'); await api(isC ? '/c/customer-payments' : '/c/payments', { method: 'POST', body: { [isC ? 'customer_id' : 'distributor_id']: cur.id, amount_paise: p, mode: o.mode, pay_date: o.date, note: o.note } }); toast('Payment saved'); again(); });
+  const reverse = (e) => formModal('Reverse payment', [{ k: 'reason', label: `Reverse ${money(e.cr_paise)} paid on ${dshort(e.entry_date)}? Reason:` }], {}, async (o) => { await api(`${isC ? '/c/customer-payments' : '/c/payments'}/${e.pay_id}/reverse`, { method: 'POST', body: { reason: o.reason } }); toast('Reversed'); again(); }, 'Reverse');
+  put(root, h('button', { class: 'btn sm ghost', onclick: () => { cur = null; ledgers(root, ctx); } }, '← All ledgers'), h('h2', {}, cur.name), h('small', {}, cur.type_label), h('div', { class: 'card row', style: 'margin-top:8px' }, h('span', {}, 'Balance'), h('b', { style: 'font-size:20px' }, balText(bal))),
     perms.admin && h('div', { class: 'wrap' }, h('button', { class: 'btn sm', onclick: pay }, '+ Payment received')), h('h3', {}, 'Ledger'), h('div', { class: 'card' }, ledgerTable(L.entries, perms.admin ? reverse : null)));
 }
 
@@ -80,4 +81,11 @@ export async function catalog(root, ctx) {
   const body = h('div');
   put(root, seg([['dist', 'Distributors'], ['cust', 'Customers'], ['prod', 'Products'], ['price', 'Price lists'], ['geo', 'Routes']], sub, (k) => { sub = k; catalog(root, ctx); }), body);
   ({ dist: distributors, cust: customers, prod: products, price: priceLists, geo: masters })[sub](body, ctx);
+}
+
+let otab = 'dist';
+export async function orders(root, ctx) {
+  const body = h('div');
+  put(root, seg([['dist', 'Distributor orders'], ['cust', 'Customer orders']], otab, (k) => { otab = k; orders(root, ctx); }), body);
+  ({ dist: distOrders, cust: customerOrders })[otab](body, ctx);
 }
