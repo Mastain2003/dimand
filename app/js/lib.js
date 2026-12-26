@@ -56,3 +56,7 @@ export function photoEl(p, big) {
   img.onerror = () => img.replaceWith(h('div', { class: 'pimg ph' + (big ? ' big' : '') }, '📦'));
   return img;
 }
+
+// Report values: amounts arrive in paise, litres/kg/nos as numbers
+export const fmtMeasure = (measure, v) => (v == null ? '' : measure === 'amount' ? money(Math.round(v)) : `${(+v).toLocaleString('en-IN', { maximumFractionDigits: measure === 'qty' ? 0 : 1 })} ${{ qty: 'nos', litre: 'L', kg: 'kg' }[measure]}`);
+export const pctText = (p) => (p == null ? '' : `${p >= 0 ? '+' : '−'}${Math.abs(Math.round(p))}%`);

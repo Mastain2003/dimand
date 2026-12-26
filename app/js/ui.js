@@ -69,3 +69,12 @@ export function pwBox(input) {
 }
 // The fixed bar above the bottom tabs (Total + Send). Screens put their action bar here; main.js empties it when you change tab.
 export function setDock(el) { const d = document.getElementById('dock'); if (d) d.replaceChildren(...(el ? [el] : [])); }
+// Choose several items from a long list (customers, cities, products ...). options: [{v, l}]; onDone(array of selected values as strings).
+export function pickMany(title, options, selected, onDone) {
+  const sel = new Set((selected || []).map(String)), list = h('div'), q = h('input', { type: 'search', placeholder: 'Search' }), count = h('small');
+  const shown = () => { const t = q.value.toLowerCase(); return options.filter((o) => !t || o.l.toLowerCase().includes(t)).slice(0, 400); };
+  const draw = () => { list.replaceChildren(...shown().map((o) => { const c = h('input', { type: 'checkbox' }); c.checked = sel.has(String(o.v)); c.onchange = () => { c.checked ? sel.add(String(o.v)) : sel.delete(String(o.v)); count.textContent = `${sel.size} selected`; }; return h('label', { class: 'chk' }, c, h('span', {}, o.l)); })); count.textContent = `${sel.size} selected`; };
+  q.oninput = draw; draw();
+  modal(title, h('div', {}, q, h('div', { class: 'row', style: 'margin:8px 0' }, count, h('span', {}, h('button', { type: 'button', class: 'x', onclick: () => { sel.clear(); draw(); } }, 'Clear'), h('button', { type: 'button', class: 'x', onclick: () => { shown().forEach((o) => sel.add(String(o.v))); draw(); } }, 'Select shown'))), list),
+    [{ label: 'Cancel', cls: 'ghost', run: (c) => c() }, { label: 'Done', run: (c) => { onDone([...sel]); c(); } }]);
+}

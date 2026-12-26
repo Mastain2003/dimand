@@ -21,3 +21,19 @@ export function lineChart(xs, a, b, fmt) {
   if (n <= 45) a.forEach((v, i) => svg.append(s('circle', { cx: X(i), cy: Y(v), r: 2.2, style: 'fill:var(--ac)' })));
   return svg;
 }
+
+// Pie chart. rows: [{label, v}], fmt(v) -> text. Shows the 8 biggest slices and groups the rest as "Others". Returns an element (pie + legend).
+const COLORS = ['#2563eb', '#f59e0b', '#16a34a', '#db2777', '#7c3aed', '#0891b2', '#ea580c', '#65a30d', '#94a3b8'];
+export function pieChart(rows, fmt) {
+  const pos = rows.filter((r) => r.v > 0).sort((a, b) => b.v - a.v), top = pos.slice(0, 8), rest = pos.slice(8).reduce((t, r) => t + r.v, 0), data = rest > 0 ? [...top, { label: 'Others', v: rest }] : top, total = data.reduce((t, r) => t + r.v, 0);
+  if (!total) return h('p', { class: 'mu' }, 'Nothing to show.');
+  const svg = s('svg', { viewBox: '-1 -1 2 2', class: 'chart', style: 'max-width:240px;margin:auto;transform:rotate(-90deg)' });
+  let a0 = 0;
+  data.forEach((r, i) => {
+    const f = r.v / total, a1 = a0 + f * 2 * Math.PI, big = f > 0.5 ? 1 : 0;
+    if (f >= 0.9999) svg.append(s('circle', { r: 1, cx: 0, cy: 0, fill: COLORS[i % 9] }));
+    else svg.append(s('path', { d: `M0 0 L${Math.cos(a0)} ${Math.sin(a0)} A1 1 0 ${big} 1 ${Math.cos(a1)} ${Math.sin(a1)} Z`, fill: COLORS[i % 9], stroke: 'var(--sf)', 'stroke-width': 0.01 }));
+    a0 = a1;
+  });
+  return h('div', {}, svg, h('div', { style: 'margin-top:8px' }, data.map((r, i) => h('div', { class: 'row', style: 'font-size:13px;padding:2px 0' }, h('span', {}, h('i', { style: `display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:${COLORS[i % 9]}` }), r.label), h('span', { class: 'n' }, `${fmt(r.v)} · ${Math.round((r.v / total) * 100)}%`)))));
+}
